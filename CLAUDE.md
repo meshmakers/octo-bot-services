@@ -61,6 +61,8 @@ Hangfire `IExportModelJob`) run with the data permissions of the user who reques
   checks it after the tenant binding (AB#5070) for download, status and delete: another subject of the same tenant gets 403 and
   no data. Exempt as before: a user token of an ancestor tenant (parent-tenant administration) and an allow-listed cross-tenant
   service client (`IJobTenantAccessGuard.MayAccessInitiatorBoundJobAsync`). A service-token initiator is bound to its client id.
+  The allow-list (`TenantAuthorization:CrossTenantServiceClientIds`) is matched as an (issuer tenant, client id) pair against
+  the token's `client_id` and `tenant_id` in both guard paths (AB#9189, rules in octo-common-services `docs/tenant-authorization.md`).
   Dump, restore, archive export and import jobs stay bound to the tenant only.
 - Dump = whole-tenant backup **by design** (Gerald, 2026-10-16): a physical mongodump of the whole tenant database (plus archive
   data) with no repository session and no caller context, so it bypasses row-level data permissions. The protection is the gate:

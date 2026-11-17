@@ -196,6 +196,36 @@ internal class JobArtifactTenantBindingTests
     }
 
     /// <summary>
+    ///     A cross-tenant allow-list entry is an (issuer tenant, client id) pair (AB#9189): the client id alone, created in
+    ///     another tenant, does not open a foreign tenant's artifact; the entry naming the issuer of the token does.
+    /// </summary>
+    [Test]
+    public async Task SystemRoute_Download_AllowListedClient_CountsOnlyForTheIssuerTenantOfItsEntry()
+    {
+        using var artifact = new TempArtifact();
+
+        using var otherIssuer = await JobsApiTestHost.StartAsync(o =>
+        {
+            o.ServiceTokenEnforcement = ServiceTokenTenantEnforcementMode.Enforce;
+            o.CrossTenantServiceClientIds.Add($"{Parent}/octo-worker");
+        });
+        await SeedDumpJobAsync(otherIssuer, Child, artifact.Path);
+        var refused = await otherIssuer.GetAsync($"/system/v1/jobs/download?tenantId={Child}&id={JobId}",
+            JobsApiTestHost.ServiceToken(Unrelated));
+        await Assert.That(refused.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
+
+        using var sameIssuer = await JobsApiTestHost.StartAsync(o =>
+        {
+            o.ServiceTokenEnforcement = ServiceTokenTenantEnforcementMode.Enforce;
+            o.CrossTenantServiceClientIds.Add($"{Unrelated}/octo-worker");
+        });
+        await SeedDumpJobAsync(sameIssuer, Child, artifact.Path);
+        var allowed = await sameIssuer.GetAsync($"/system/v1/jobs/download?tenantId={Child}&id={JobId}",
+            JobsApiTestHost.ServiceToken(Unrelated));
+        await Assert.That(allowed.StatusCode).IsEqualTo(HttpStatusCode.OK);
+    }
+
+    /// <summary>
     ///     🔴 Fail closed. A job whose stored invocation cannot be deserialized has no determinable
     ///     tenant, and an artifact that cannot be attributed to a tenant is handed to nobody — not even
     ///     to a caller who names the right tenant in the query.

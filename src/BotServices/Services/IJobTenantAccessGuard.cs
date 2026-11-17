@@ -153,7 +153,8 @@ internal sealed class JobTenantAccessGuard(
                 return true;
             }
 
-            if (isServiceToken && options.Value.IsCrossTenantServiceClient(user.FindFirstValue(ClientIdClaimType)))
+            if (isServiceToken &&
+                options.Value.IsCrossTenantServiceClient(user.FindFirstValue(ClientIdClaimType), tokenTenantId))
             {
                 return true;
             }
@@ -219,7 +220,8 @@ internal sealed class JobTenantAccessGuard(
         }
 
         var clientId = user.FindFirstValue(ClientIdClaimType);
-        if (settings.IsCrossTenantServiceClient(clientId))
+        // An allow-list entry is an (issuer tenant, client id) pair: it counts only for a token issued for that tenant.
+        if (settings.IsCrossTenantServiceClient(clientId, user.FindFirstValue(TenantIdClaimType)))
         {
             logger.LogDebug(
                 "Service token of client '{ClientId}' is allow-listed for cross-tenant access; job " +
