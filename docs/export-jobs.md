@@ -50,9 +50,17 @@ Hangfire `IExportModelJob`) run with the data permissions of the user who reques
   the right and a wrong guess, like, regex, range; record path `UserTokens.Value`) or sort order on a credential is refused, and no log line
   (`ExportEngineFixture.Logs`, Debug incl. the MongoDB command log, kept only while a test sets `Enabled`) carries a dummy value. The class
   seeds once and re-seeds after another class's `ResetAsync` (detected through `ResetGeneration`).
-- ImportRt: `InitiatedBySubjectId` is enough for the lock protection - it is a per-type policy opt-in
-  (`ProtectBlueprintLocked`), not a per-role classification - so no roles are passed. Note: the import session stays the
-  system session by design of the lock protection (write grants are not evaluated per caller there).
+- ImportRt: the import session stays the system session; the caller travels as `RtImportCallerContext`. The blueprint-lock
+  protection needs only `InitiatedBySubjectId` (a per-type policy opt-in, `ProtectBlueprintLocked`).
+- ImportRt caller roles: the consumer enqueues `ImportRtAsync(..., initiatedBySubjectId, initiatedByPrincipalKind,
+  initiatedByRoleNames, ...)` with `ImportRtCommandRequest.InitiatedByRoleNames` (set by asset-repo from the token); the job
+  passes them to `RtImportCallerContext.UserInitiated(subject, kind, roles)`, and the engine applies the caller's
+  data-permission write rules to the import (a type without a Write grant is refused, under an owned-only grant only the
+  caller's own records with the caller as owner are written; message 4973 / 10106, nothing committed). An empty list is a
+  caller without roles. A message or job without roles (null: an older producer, a job enqueued before) is judged by the
+  engine as a caller without roles (fail closed for every type with an enforced write policy), never as a system import.
+  The older overloads stay for queued jobs and end in the new one with null roles. Deploy asset-repo and bot-services of
+  this change together; a rollback of bot-services strands queued imports that use the new signature (they fail).
 - ImportRt principal kind: the consumer enqueues `ImportRtAsync(..., initiatedBySubjectId, initiatedByPrincipalKind, ...)`
   with `ImportRtCommandRequest.InitiatedByPrincipalKind` (set by asset-repo from the token: Interactive / Client / Unknown); the job
   passes it to `RtImportCallerContext.UserInitiated(subject, kind)`, where CK types with a `writeAccess` block (engine) admit or
