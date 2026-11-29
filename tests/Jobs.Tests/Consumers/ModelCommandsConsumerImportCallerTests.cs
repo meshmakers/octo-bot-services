@@ -62,6 +62,46 @@ public class ModelCommandsConsumerImportCallerTests
     }
 
     [Test]
+    public async Task ImportRt_EnqueuesTheJobWithTheCallersRoles()
+    {
+        // AB#10108: the roles reach the job, which hands them to the engine (data-permission write rules).
+        var consumer = new ModelCommandsConsumer(_jobs);
+        var context = Context(new ImportRtCommandRequest("tenant-1", ImportStrategy.Upsert, "cache-key")
+        {
+            InitiatedBySubjectId = "user-1",
+            InitiatedByPrincipalKind = RtPrincipalKind.Interactive,
+            InitiatedByRoleNames = ["NoteOwner", "Analyst"]
+        });
+
+        await consumer.ConsumeAsync(context);
+
+        var job = EnqueuedJob();
+        await Assert.That(job.Method.GetParameters().Any(p => p.ParameterType == typeof(IReadOnlyList<string>)))
+            .IsTrue();
+        var roles = job.Args.OfType<IReadOnlyList<string>>().Single();
+        await Assert.That(roles.SequenceEqual(["NoteOwner", "Analyst"])).IsTrue();
+    }
+
+    [Test]
+    public async Task ImportRt_MessageWithoutRoles_IsEnqueuedWithNullRoles()
+    {
+        // An older producer: null roles, which the engine judges as a caller without roles (fail closed).
+        var consumer = new ModelCommandsConsumer(_jobs);
+        var context = Context(new ImportRtCommandRequest("tenant-1", ImportStrategy.Upsert, "cache-key")
+        {
+            InitiatedBySubjectId = "user-1"
+        });
+
+        await consumer.ConsumeAsync(context);
+
+        var job = EnqueuedJob();
+        var rolesIndex = Array.FindIndex(job.Method.GetParameters(),
+            p => p.ParameterType == typeof(IReadOnlyList<string>));
+        await Assert.That(rolesIndex).IsGreaterThanOrEqualTo(0);
+        await Assert.That(job.Args[rolesIndex]).IsNull();
+    }
+
+    [Test]
     public async Task ImportRt_MessageOfAnOlderProducer_IsEnqueuedAsUnknown()
     {
         var consumer = new ModelCommandsConsumer(_jobs);

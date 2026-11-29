@@ -54,6 +54,44 @@ public class ImportModelJobRtTests
     }
 
     [Test]
+    public async Task ImportRtAsync_PassesTheCallersRolesToTheEngine()
+    {
+        // AB#10108: the engine applies the caller's data-permission write rules by these roles.
+        await CreateJob().ImportRtAsync("tenant-1", ImportStrategy.Upsert, "key-1", "user-sub-1",
+            RtPrincipalKind.Interactive, ["NoteOwner"], null);
+
+        await _importRtModelCommand.Received(1).ImportAsCallerAsync(_tenantRepository, Arg.Any<string>(),
+            Arg.Any<string>(), ImportStrategy.Upsert,
+            Arg.Is<RtImportCallerContext>(c => c.SubjectId == "user-sub-1" &&
+                                               c.PrincipalKind == RtPrincipalKind.Interactive && c.Roles != null &&
+                                               c.Roles.Count == 1 && c.Roles.Contains("NoteOwner")),
+            Arg.Any<CancellationToken?>(), Arg.Any<RtImportBlankingPolicy>(),
+            Arg.Any<IReadOnlyCollection<RtImportBlankingConfirmation>?>());
+    }
+
+    [Test]
+    public async Task ImportRtAsync_EmptyRoles_StayEmpty_NullRolesStayNull()
+    {
+        // Empty = a caller without roles; null = a job or message without roles (both fail closed in the engine,
+        // but they are not the same and must not be mixed up on the way).
+        await CreateJob().ImportRtAsync("tenant-1", ImportStrategy.Upsert, "key-1", "user-sub-1",
+            RtPrincipalKind.Interactive, [], null);
+        await CreateJob().ImportRtAsync("tenant-1", ImportStrategy.Insert, "key-1", "user-sub-1",
+            RtPrincipalKind.Interactive, null);
+
+        await _importRtModelCommand.Received(1).ImportAsCallerAsync(_tenantRepository, Arg.Any<string>(),
+            Arg.Any<string>(), ImportStrategy.Upsert,
+            Arg.Is<RtImportCallerContext>(c => c.Roles != null && c.Roles.Count == 0),
+            Arg.Any<CancellationToken?>(), Arg.Any<RtImportBlankingPolicy>(),
+            Arg.Any<IReadOnlyCollection<RtImportBlankingConfirmation>?>());
+        await _importRtModelCommand.Received(1).ImportAsCallerAsync(_tenantRepository, Arg.Any<string>(),
+            Arg.Any<string>(), ImportStrategy.Insert,
+            Arg.Is<RtImportCallerContext>(c => c.Roles == null),
+            Arg.Any<CancellationToken?>(), Arg.Any<RtImportBlankingPolicy>(),
+            Arg.Any<IReadOnlyCollection<RtImportBlankingConfirmation>?>());
+    }
+
+    [Test]
     [Arguments(RtPrincipalKind.Interactive)]
     [Arguments(RtPrincipalKind.Client)]
     public async Task ImportRtAsync_PassesThePrincipalKindOfTheCallerToTheEngine(RtPrincipalKind kind)

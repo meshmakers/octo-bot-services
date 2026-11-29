@@ -101,4 +101,30 @@ public interface IImportModelJob
     [AutomaticRetry(Attempts = 0, OnAttemptsExceeded = AttemptsExceededAction.Fail)]
     Task ImportRtAsync(string tenantId, ImportStrategy importStrategy, string key, string? initiatedBySubjectId,
         RtPrincipalKind initiatedByPrincipalKind, IBotCancellationToken? cancellationToken);
+
+    /// <summary>
+    ///     Imports a runtime model on behalf of the caller that started the import through the API, with the caller's
+    ///     roles (AB#10108): the import applies the caller's data-permission write rules (a type the caller may not
+    ///     write is refused; under an owned-only grant only the caller's own records with the caller as owner are
+    ///     written), besides the blueprint-lock protection and the type write restriction.
+    /// </summary>
+    /// <param name="tenantId">The corresponding tenant</param>
+    /// <param name="importStrategy">The import strategy to use</param>
+    /// <param name="key">The key definition in redis</param>
+    /// <param name="initiatedBySubjectId">Subject id of the caller; a missing one is still protected, never system</param>
+    /// <param name="initiatedByPrincipalKind">Kind of the caller, as derived by the producer from its token</param>
+    /// <param name="initiatedByRoleNames">
+    ///     Role names of the caller from its token; null when the producer passed none (the engine then judges the
+    ///     import as a caller without roles: fail closed for types with an enforced write policy)
+    /// </param>
+    /// <param name="cancellationToken">A cancellation token to abort the job</param>
+    /// <returns></returns>
+    /// <remarks>
+    ///     The overloads without roles stay for jobs enqueued before AB#10108; they run without roles (fail closed).
+    /// </remarks>
+    [JobDisplayName("Importing Runtime Metadata to tenant '{0}'")]
+    [AutomaticRetry(Attempts = 0, OnAttemptsExceeded = AttemptsExceededAction.Fail)]
+    Task ImportRtAsync(string tenantId, ImportStrategy importStrategy, string key, string? initiatedBySubjectId,
+        RtPrincipalKind initiatedByPrincipalKind, IReadOnlyList<string>? initiatedByRoleNames,
+        IBotCancellationToken? cancellationToken);
 }
