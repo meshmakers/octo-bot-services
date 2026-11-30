@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- AB#10108 Fix (security): the RT import job hands the caller's roles from `ImportRtCommandRequest.InitiatedByRoleNames`
+  to the engine (`RtImportCallerContext.Roles`), which applies the caller's data-permission write rules. New job overload
+  `IImportModelJob.ImportRtAsync(…, initiatedByRoleNames, …)`; the older overloads stay for queued jobs and run without
+  roles, which the engine judges as a caller without roles (fail closed for types with an enforced write policy). Needs
+  the engine and octo-common-services of AB#10108; deploy together with octo-asset-repo-services of AB#10108 (an older
+  asset-repo sends no roles, so caller imports into protected types are refused); a rollback of bot-services fails the
+  queued imports enqueued with the new signature. Docs: `docs/export-jobs.md`. Tests:
+  `ModelCommandsConsumerImportCallerTests` (incl. the Hangfire round trip of null, empty and listed roles),
+  `ImportModelJobRtTests`.
 - AB#9326 New: a restore the engine refuses because a service-managed CK model of the dump (System, System.*) is not a
   genuine published one fails the restore job (REST restore job, `Restore-1` method, pre-sweep dump restore) with the
   engine's message as it is (`RESTORE_SYSTEM_MODEL_REFUSED`, model, version and reason; never model content) instead of

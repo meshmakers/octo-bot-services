@@ -166,8 +166,18 @@ public class ImportModelJob : IImportModelJob
     }
 
     /// <inheritdoc />
-    public async Task ImportRtAsync(string tenantId, ImportStrategy importStrategy, string key,
+    public Task ImportRtAsync(string tenantId, ImportStrategy importStrategy, string key,
         string? initiatedBySubjectId, RtPrincipalKind initiatedByPrincipalKind, IBotCancellationToken? cancellationToken)
+    {
+        // A job enqueued before AB#10108 carries no roles: the engine judges it as a caller without roles (fail closed).
+        return ImportRtAsync(tenantId, importStrategy, key, initiatedBySubjectId, initiatedByPrincipalKind, null,
+            cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public async Task ImportRtAsync(string tenantId, ImportStrategy importStrategy, string key,
+        string? initiatedBySubjectId, RtPrincipalKind initiatedByPrincipalKind,
+        IReadOnlyList<string>? initiatedByRoleNames, IBotCancellationToken? cancellationToken)
     {
         try
         {
@@ -177,12 +187,16 @@ public class ImportModelJob : IImportModelJob
             _logger.LogInformation("Starting import of file \'{TempFile}\'", tempFile);
 
             var tenantRepository = await _systemContext.FindTenantRepositoryAsync(tenantId);
-            // AB#6392: the session of the import stays the system session; the caller context only adds the
-            // blueprint-lock protection of opted-in CK types and, AB#8705, the principal kind that types with a
-            // writeAccess block (AB#8574) check.
+            // AB#6392: the session of the import stays the system session; the caller context adds the
+            // blueprint-lock protection of opted-in CK types, AB#8705 the principal kind that types with a
+            // writeAccess block (AB#8574) check, and AB#10108 the caller's roles, by which the engine applies the
+            // caller's data-permission write rules (no roles: judged as a caller without roles, fail closed).
+            var caller = initiatedByRoleNames == null
+                ? RtImportCallerContext.UserInitiated(initiatedBySubjectId, initiatedByPrincipalKind)
+                : RtImportCallerContext.UserInitiated(initiatedBySubjectId, initiatedByPrincipalKind,
+                    initiatedByRoleNames);
             await _importRtModelCommand.ImportAsCallerAsync(tenantRepository, tempFile.Item1, tempFile.Item2,
-                importStrategy, RtImportCallerContext.UserInitiated(initiatedBySubjectId, initiatedByPrincipalKind),
-                cancellationToken?.ShutdownToken);
+                importStrategy, caller, cancellationToken?.ShutdownToken);
 
             var lockSummary = _importRtModelCommand.BlueprintLockSummary;
             if (lockSummary.HasFindings)
