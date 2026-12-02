@@ -440,7 +440,7 @@ dropped one. The recovery is a **ClearCache of the tenant**. The engine reports 
 | Where | What the administrator sees |
 | --- | --- |
 | Job result (`RestoreRepositoryJob`, `RestorePreSweepDumpJob`) | `notificationWarnings`: one text per failed notification, each naming ClearCache (`TenantNotificationWarnings`, `src/Jobs/Jobs`) |
-| `system/v1/jobs/{jobId}` / `{tenantId}/v1/jobs/{jobId}` (`JobDto`) | `status` `Succeeded`, `outcome` `SucceededWithWarnings`, `reason` = the warning texts (the only text field of a succeeded job) |
+| `system/v1/jobs/{jobId}` / `{tenantId}/v1/jobs/{jobId}` (`JobDto`) | `status` `Succeeded`, `outcome` `SucceededWithWarnings`, `warnings` = one entry per warning text (an empty list for a restore without warnings), `reason` = the same texts joined, for clients that do not read `warnings` |
 | `Restore-1` method result | `clearCacheRequired: true` (a flag only; the summary carries no text) |
 | Bot log | one WARN per warning |
 
@@ -449,13 +449,13 @@ engine result is a failure, the job error embeds the whole engine result, `Outpu
 and a later step of the job throws (archive restore, the Verify sweep of a pre-sweep dump restore), the job error is the
 exception message followed by the warnings.
 
-What the clients do today (their display of the warning text follows separately):
+What the clients show:
 
-- **octo-cli `RestoreTenant`** sees `outcome` `SucceededWithWarnings`, fails with "Tenant '...' (database '...') restored with
-  warnings. The tenant is not fully restored." and exits **non-zero**, without the ClearCache text. A script that runs the
-  restore therefore fails when the only warning is a notification warning.
-- **Refinery Studio** (restore view, `tenant-job.service.ts`) checks only `status` and reports a plain success; it shows
-  neither the outcome nor the text.
+- **octo-cli `Restore -w`** prints each entry of `warnings` (from an older bot: `reason`) and, when these are the only warnings,
+  ends with "restored with N warning(s)" and exit code 0. Failed archives and blocking not-checked rollups still end non-zero.
+  Older octo-cli versions fail with the generic "restored with warnings. The tenant is not fully restored." and exit non-zero.
+- **Refinery Studio** (restore view, `tenant-job.service.ts`) shows a warning notification that lists each entry of `warnings`
+  (from an older bot: `reason`).
 
 The job does not run ClearCache itself: ClearCache publishes on the same bus whose publish just failed.
 Tests: `tests/Jobs.Tests/Jobs/TenantNotificationWarningsTests`, `RestoreRepositoryJobTests`, `RestoreRepositoryArchiveDataTests`, `RestoreRepositoryNativeTests`,

@@ -194,7 +194,26 @@ public class RestoreOutcomeTests
         await Assert.That(dto.Outcome).IsEqualTo("SucceededWithWarnings");
         await Assert.That(dto.HasWarnings).IsTrue();
         await Assert.That(dto.Reason).IsEqualTo(ClearCacheWarning);
+        await Assert.That(dto.Warnings!).IsEquivalentTo([ClearCacheWarning]);
         await Assert.That(dto.FailedArchives).IsEmpty();
+    }
+
+    [Test]
+    public async Task ARestoreWithTwoNotificationWarnings_ReportsEachAsItsOwnWarning()
+    {
+        const string deletedWarning = "Tenant 'tenant-1' was dropped, but the tenant-deleted notification failed " +
+                                      "(bus down): run ClearCache for the tenant.";
+        var result = JsonSerializer.Serialize(new Meshmakers.Octo.Backend.Jobs.Jobs.RestoreRepositoryResult
+        {
+            TenantId = "tenant-1", DatabaseName = "db-1", NotificationWarnings = [deletedWarning, " ", ClearCacheWarning]
+        });
+
+        var dto = OverTheWire(result);
+
+        await Assert.That(dto.Warnings!.Count).IsEqualTo(2);
+        await Assert.That(dto.Warnings![0]).IsEqualTo(deletedWarning);
+        await Assert.That(dto.Warnings![1]).IsEqualTo(ClearCacheWarning);
+        await Assert.That(dto.Reason).IsEqualTo(deletedWarning + " " + ClearCacheWarning);
     }
 
     [Test]
@@ -209,6 +228,7 @@ public class RestoreOutcomeTests
 
         await Assert.That(dto.Outcome).IsEqualTo("SucceededWithWarnings");
         await Assert.That(dto.Reason).IsEqualTo(ClearCacheWarning);
+        await Assert.That(dto.Warnings!).IsEquivalentTo([ClearCacheWarning]);
     }
 
     [Test]
@@ -221,6 +241,8 @@ public class RestoreOutcomeTests
 
         await Assert.That(dto.Outcome).IsEqualTo("Succeeded");
         await Assert.That(dto.Reason).IsNull();
+        await Assert.That(dto.Warnings).IsNotNull();
+        await Assert.That(dto.Warnings!).IsEmpty();
         await Assert.That(dto.HasWarnings).IsFalse();
     }
 
@@ -247,5 +269,6 @@ public class RestoreOutcomeTests
         await Assert.That(dto.Outcome).IsNull();
         await Assert.That(dto.FailedArchives).IsNull();
         await Assert.That(dto.NotCheckedRollups).IsNull();
+        await Assert.That(dto.Warnings).IsNull();
     }
 }

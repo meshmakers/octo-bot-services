@@ -9,14 +9,16 @@ namespace Meshmakers.Octo.Backend.BotServices.Controllers;
 ///     success to the CLI. Results of other job kinds (a file reference, a dump) are left alone.
 ///     A restore whose tenant notification failed after the commit (the services may not have set the restored tenant up)
 ///     is <c>SucceededWithWarnings</c> as well, and its warnings, which name the recovery (run ClearCache for the tenant), go
-///     into <see cref="JobDto.Reason" />, the only text field of the job for a succeeded job.
+///     into <see cref="JobDto.Warnings" />, one entry each, and joined into <see cref="JobDto.Reason" /> for clients that do
+///     not read the list yet.
 /// </summary>
 internal static class RestoreOutcome
 {
     private static readonly JsonSerializerOptions Options = new() { PropertyNameCaseInsensitive = true };
 
     /// <summary>
-    ///     Sets <see cref="JobDto.Outcome" />, <see cref="JobDto.FailedArchives" /> and <see cref="JobDto.NotCheckedRollups" />
+    ///     Sets <see cref="JobDto.Outcome" />, <see cref="JobDto.FailedArchives" />, <see cref="JobDto.NotCheckedRollups" /> and
+    ///     <see cref="JobDto.Warnings" />
     ///     from the serialized job result when it is a restore result; does nothing otherwise.
     /// </summary>
     public static void Apply(JobDto dto, string? resultJson)
@@ -61,6 +63,7 @@ internal static class RestoreOutcome
 
         dto.FailedArchives = failed;
         dto.NotCheckedRollups = notChecked;
+        dto.Warnings = notificationWarnings;
         var needsAttention = failed.Count > 0 || notChecked.Any(n => n.IsBlocking) || reconcile is { Ok: false } ||
                              notificationWarnings.Count > 0;
         dto.Outcome = needsAttention ? "SucceededWithWarnings" : "Succeeded";
