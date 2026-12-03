@@ -442,7 +442,7 @@ dropped one. The recovery is a **ClearCache of the tenant**. The engine reports 
 | Where | What the administrator sees |
 | --- | --- |
 | Job result (`RestoreRepositoryJob`, `RestorePreSweepDumpJob`) | `notificationWarnings`: one text per failed notification, each naming ClearCache (`TenantNotificationWarnings`, `src/Jobs/Jobs`) |
-| `system/v1/jobs/{jobId}` / `{tenantId}/v1/jobs/{jobId}` (`JobDto`) | `status` `Succeeded`, `outcome` `SucceededWithWarnings`, `warnings` = one entry per warning text (an empty list for a restore without warnings), `reason` = the same texts joined, for clients that do not read `warnings` |
+| `system/v1/jobs/{jobId}` / `{tenantId}/v1/jobs/{jobId}` (`JobDto`) | `status` `Succeeded`, `outcome` `SucceededWithWarnings`, `warnings` = one entry per warning text (an empty list for a repository restore without warnings; `null` for a pre-sweep dump restore without warnings and for other jobs), `reason` = the same texts joined, for clients that do not read `warnings` |
 | `Restore-1` method result | `clearCacheRequired: true` (a flag only; the summary carries no text) |
 | Bot log | one WARN per warning |
 

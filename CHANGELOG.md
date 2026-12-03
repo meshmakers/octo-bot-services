@@ -3,7 +3,7 @@
 ## Unreleased
 
 - AB#9286 New: the job answer (`JobDto`) of a restore carries `warnings`, one entry per failed tenant notification (each
-  naming the recovery, run ClearCache for the tenant), and an empty list for a restore without; `reason` keeps the joined
+  naming the recovery, run ClearCache for the tenant), and an empty list for a repository restore without (`null` for a pre-sweep dump restore without warnings and other jobs); `reason` keeps the joined
   text for clients that do not read the list. A rollup reconcile that failed (`ok: false`) with no failed archive or
   blocking not-checked rollup to explain it is listed as one blocking not-checked entry with cause `ReconcileFailed`, so
   a client that lets notification-only warnings pass still treats such a restore as not fully restored. Needs octo-sdk
