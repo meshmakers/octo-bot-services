@@ -93,11 +93,14 @@ A restore whose tenant-created or tenant-deleted notification failed after the e
 not know the restored tenant; the recovery is a ClearCache of the tenant. `TenantNotificationWarnings.From(CommandResult, tenantId)`
 reads the warnings (output lines naming ClearCache, plus a fallback for `TenantCreatedNotificationFailed` without a line);
 `RestoreRepositoryJob` and `RestorePreSweepDumpJob` put them into `NotificationWarnings` of their result and log them;
-`Controllers/RestoreOutcome` turns them into `Outcome = SucceededWithWarnings` and `JobDto.Reason`; `RestoreOperationSummary.ClearCacheRequired`
+`Controllers/RestoreOutcome` turns them into `Outcome = SucceededWithWarnings`, `JobDto.Warnings` (one entry per warning; empty for a
+repository restore without, `null` when the result has no restore fields) and `JobDto.Reason` (the warnings joined, for clients that do not read `Warnings`); `RestoreOperationSummary.ClearCacheRequired`
 becomes `RepositoryRestoreResult.ClearCacheRequired` (optional record member, so 3.9.0 is a Minor). A failed restore already
 carries the line in the job error (`JobFailedException.CommandExecutionFailed` embeds `CommandResult.ToString()`); a job that
 throws after a successful engine restore with warnings rethrows `RestoreRepositoryJob.NotificationWarningsFailure` (message plus
-warnings; cancellation is rethrown unchanged). The dump job never detaches, so it has no such warning. Details: README
+warnings; cancellation is rethrown unchanged). The dump job never detaches, so it has no such warning. A rollup reconcile
+with `Ok = false` and no failed archive or blocking not-checked rollup becomes one blocking `JobDto.NotCheckedRollups` entry
+with cause `ReconcileFailed` (reason `FailedStep`), so a client never takes it for a warning-only restore. Details: README
 "Restore: services that were not told about the tenant".
 
 - **Split of a new async method (rule for the next one)**: the handler validates before it enqueues and uses

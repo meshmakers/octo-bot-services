@@ -393,7 +393,9 @@ validated (`ValidateRollupsAsync`). A consistent restore needs no repair: the ma
 Otherwise `RepairRollupsAsync` (validate, repair, validate, synchronous inside the job) runs; it clears the marker only when the
 tenant validates ok afterwards. The result (`rollupReconcile`) carries per rollup the findings before, the repair steps with
 their status and the findings after. A failing step leaves the marker set and is named in `failedStep`; the restore itself has
-succeeded and the job does not fail.
+succeeded and the job does not fail. When no failed archive or blocking not-checked rollup explains it, the job answer
+(`JobDto.notCheckedRollups`) lists one blocking entry with cause `ReconcileFailed` and `failedStep` as its reason, so a client
+treats the tenant as not fully restored.
 
 **Fallback to format 1** (the job log names the reason; nothing else changes): no artifact store or a `FileSystem` store, an Azure
 store without an account key (managed identity is phase 2), a stream data repository without native copy
@@ -440,7 +442,7 @@ dropped one. The recovery is a **ClearCache of the tenant**. The engine reports 
 | Where | What the administrator sees |
 | --- | --- |
 | Job result (`RestoreRepositoryJob`, `RestorePreSweepDumpJob`) | `notificationWarnings`: one text per failed notification, each naming ClearCache (`TenantNotificationWarnings`, `src/Jobs/Jobs`) |
-| `system/v1/jobs/{jobId}` / `{tenantId}/v1/jobs/{jobId}` (`JobDto`) | `status` `Succeeded`, `outcome` `SucceededWithWarnings`, `reason` = the warning texts (the only text field of a succeeded job) |
+| `system/v1/jobs/{jobId}` / `{tenantId}/v1/jobs/{jobId}` (`JobDto`) | `status` `Succeeded`, `outcome` `SucceededWithWarnings`, `warnings` = one entry per warning text (an empty list for a repository restore without warnings; `null` for a pre-sweep dump restore without warnings and for other jobs), `reason` = the same texts joined, for clients that do not read `warnings`. A failed rollup reconcile is no warning: it is a blocking `notCheckedRollups` entry with cause `ReconcileFailed`, an empty `rollupRtId` (it concerns no single rollup) and the failed step as its reason |
 | `Restore-1` method result | `clearCacheRequired: true` (a flag only; the summary carries no text) |
 | Bot log | one WARN per warning |
 
@@ -449,13 +451,14 @@ engine result is a failure, the job error embeds the whole engine result, `Outpu
 and a later step of the job throws (archive restore, the Verify sweep of a pre-sweep dump restore), the job error is the
 exception message followed by the warnings.
 
-What the clients do today (their display of the warning text follows separately):
+What the clients show:
 
-- **octo-cli `RestoreTenant`** sees `outcome` `SucceededWithWarnings`, fails with "Tenant '...' (database '...') restored with
-  warnings. The tenant is not fully restored." and exits **non-zero**, without the ClearCache text. A script that runs the
-  restore therefore fails when the only warning is a notification warning.
-- **Refinery Studio** (restore view, `tenant-job.service.ts`) checks only `status` and reports a plain success; it shows
-  neither the outcome nor the text.
+- **octo-cli `Restore -w`**, from the octo-cli release that reads `warnings`: prints each entry of `warnings` (from an older
+  bot: `reason`) and, when these are the only warnings, ends with "restored with N warning(s)" and exit code 0. Failed archives,
+  blocking not-checked rollups and a rollup reconcile that failed (`ReconcileFailed`) still end non-zero. Earlier octo-cli
+  releases fail with the generic "restored with warnings. The tenant is not fully restored." and exit non-zero.
+- **Refinery Studio** (restore view, `tenant-job.service.ts`) shows an orange warning notification whose details list `reason`
+  (the warnings joined) as one entry. One line per entry of `warnings` follows in a later Studio release.
 
 The job does not run ClearCache itself: ClearCache publishes on the same bus whose publish just failed.
 Tests: `tests/Jobs.Tests/Jobs/TenantNotificationWarningsTests`, `RestoreRepositoryJobTests`, `RestoreRepositoryArchiveDataTests`, `RestoreRepositoryNativeTests`,

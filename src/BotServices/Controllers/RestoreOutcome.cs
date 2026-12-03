@@ -9,14 +9,16 @@ namespace Meshmakers.Octo.Backend.BotServices.Controllers;
 ///     success to the CLI. Results of other job kinds (a file reference, a dump) are left alone.
 ///     A restore whose tenant notification failed after the commit (the services may not have set the restored tenant up)
 ///     is <c>SucceededWithWarnings</c> as well, and its warnings, which name the recovery (run ClearCache for the tenant), go
-///     into <see cref="JobDto.Reason" />, the only text field of the job for a succeeded job.
+///     into <see cref="JobDto.Warnings" />, one entry each, and joined into <see cref="JobDto.Reason" /> for clients that do
+///     not read the list yet.
 /// </summary>
 internal static class RestoreOutcome
 {
     private static readonly JsonSerializerOptions Options = new() { PropertyNameCaseInsensitive = true };
 
     /// <summary>
-    ///     Sets <see cref="JobDto.Outcome" />, <see cref="JobDto.FailedArchives" /> and <see cref="JobDto.NotCheckedRollups" />
+    ///     Sets <see cref="JobDto.Outcome" />, <see cref="JobDto.FailedArchives" />, <see cref="JobDto.NotCheckedRollups" /> and
+    ///     <see cref="JobDto.Warnings" />
     ///     from the serialized job result when it is a restore result; does nothing otherwise.
     /// </summary>
     public static void Apply(JobDto dto, string? resultJson)
@@ -58,11 +60,18 @@ internal static class RestoreOutcome
         var notChecked = (reconcile?.NotCheckedRollups ?? [])
             .Select(n => new JobNotCheckedRollupDto(n.RollupRtId ?? string.Empty, n.Cause ?? string.Empty, n.Reason,
                 n.IsBlocking)).ToList();
+        if (reconcile is { Ok: false } && failed.Count == 0 && !notChecked.Any(n => n.IsBlocking))
+        {
+            notChecked.Add(new JobNotCheckedRollupDto(string.Empty, "ReconcileFailed",
+                string.IsNullOrWhiteSpace(reconcile.FailedStep)
+                    ? "the rollup reconcile did not finish"
+                    : reconcile.FailedStep, true));
+        }
 
         dto.FailedArchives = failed;
         dto.NotCheckedRollups = notChecked;
-        var needsAttention = failed.Count > 0 || notChecked.Any(n => n.IsBlocking) || reconcile is { Ok: false } ||
-                             notificationWarnings.Count > 0;
+        dto.Warnings = notificationWarnings;
+        var needsAttention = failed.Count > 0 || notChecked.Any(n => n.IsBlocking) || notificationWarnings.Count > 0;
         dto.Outcome = needsAttention ? "SucceededWithWarnings" : "Succeeded";
         if (notificationWarnings.Count > 0)
         {
@@ -94,6 +103,8 @@ internal static class RestoreOutcome
     private sealed class ReconcileShape
     {
         public bool Ok { get; set; }
+
+        public string? FailedStep { get; set; }
 
         public List<FailedShape>? FailedArchives { get; set; }
 
