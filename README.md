@@ -442,7 +442,7 @@ dropped one. The recovery is a **ClearCache of the tenant**. The engine reports 
 | Where | What the administrator sees |
 | --- | --- |
 | Job result (`RestoreRepositoryJob`, `RestorePreSweepDumpJob`) | `notificationWarnings`: one text per failed notification, each naming ClearCache (`TenantNotificationWarnings`, `src/Jobs/Jobs`) |
-| `system/v1/jobs/{jobId}` / `{tenantId}/v1/jobs/{jobId}` (`JobDto`) | `status` `Succeeded`, `outcome` `SucceededWithWarnings`, `warnings` = one entry per warning text (an empty list for a repository restore without warnings; `null` for a pre-sweep dump restore without warnings and for other jobs), `reason` = the same texts joined, for clients that do not read `warnings` |
+| `system/v1/jobs/{jobId}` / `{tenantId}/v1/jobs/{jobId}` (`JobDto`) | `status` `Succeeded`, `outcome` `SucceededWithWarnings`, `warnings` = one entry per warning text (an empty list for a repository restore without warnings; `null` for a pre-sweep dump restore without warnings and for other jobs), `reason` = the same texts joined, for clients that do not read `warnings`. A failed rollup reconcile is no warning: it is a blocking `notCheckedRollups` entry with cause `ReconcileFailed`, an empty `rollupRtId` (it concerns no single rollup) and the failed step as its reason |
 | `Restore-1` method result | `clearCacheRequired: true` (a flag only; the summary carries no text) |
 | Bot log | one WARN per warning |
 
@@ -453,11 +453,12 @@ exception message followed by the warnings.
 
 What the clients show:
 
-- **octo-cli `Restore -w`** prints each entry of `warnings` (from an older bot: `reason`) and, when these are the only warnings,
-  ends with "restored with N warning(s)" and exit code 0. Failed archives, blocking not-checked rollups and a rollup reconcile that failed (`ReconcileFailed`) still end non-zero.
-  Older octo-cli versions fail with the generic "restored with warnings. The tenant is not fully restored." and exit non-zero.
-- **Refinery Studio** (restore view, `tenant-job.service.ts`) shows a warning notification that lists each entry of `warnings`
-  (from an older bot: `reason`).
+- **octo-cli `Restore -w`**, from the octo-cli release that reads `warnings`: prints each entry of `warnings` (from an older
+  bot: `reason`) and, when these are the only warnings, ends with "restored with N warning(s)" and exit code 0. Failed archives,
+  blocking not-checked rollups and a rollup reconcile that failed (`ReconcileFailed`) still end non-zero. Earlier octo-cli
+  releases fail with the generic "restored with warnings. The tenant is not fully restored." and exit non-zero.
+- **Refinery Studio** (restore view, `tenant-job.service.ts`) shows an orange warning notification whose details list `reason`
+  (the warnings joined) as one entry. One line per entry of `warnings` follows in a later Studio release.
 
 The job does not run ClearCache itself: ClearCache publishes on the same bus whose publish just failed.
 Tests: `tests/Jobs.Tests/Jobs/TenantNotificationWarningsTests`, `RestoreRepositoryJobTests`, `RestoreRepositoryArchiveDataTests`, `RestoreRepositoryNativeTests`,

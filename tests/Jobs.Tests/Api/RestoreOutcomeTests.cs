@@ -178,6 +178,20 @@ public class RestoreOutcomeTests
     }
 
     [Test]
+    [Arguments("\"\"")]
+    [Arguments("\"   \"")]
+    [Arguments("null")]
+    public async Task AReconcileThatFailed_WithoutAFailedStep_StillGivesAReadableReasonAndNoRollupId(string failedStep)
+    {
+        var dto = Apply($$$"""{"BackupFormatVersion":2,"RollupReconcile":{"Ok":false,"FailedStep":{{{failedStep}}}}}""");
+
+        var entry = dto.NotCheckedRollups!.Single();
+        await Assert.That(entry.Cause).IsEqualTo("ReconcileFailed");
+        await Assert.That(entry.RollupRtId).IsEqualTo(string.Empty);
+        await Assert.That(string.IsNullOrWhiteSpace(entry.Reason)).IsFalse();
+    }
+
+    [Test]
     public async Task AReconcileThatFailed_WithANotificationWarning_IsAFailureNotAWarningOnly()
     {
         const string warning = "The tenant-created notification failed: run ClearCache for the tenant.";

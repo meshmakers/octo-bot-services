@@ -63,7 +63,9 @@ internal static class RestoreOutcome
         if (reconcile is { Ok: false } && failed.Count == 0 && !notChecked.Any(n => n.IsBlocking))
         {
             notChecked.Add(new JobNotCheckedRollupDto(string.Empty, "ReconcileFailed",
-                reconcile.FailedStep ?? "the rollup reconcile did not finish", true));
+                string.IsNullOrWhiteSpace(reconcile.FailedStep)
+                    ? "the rollup reconcile did not finish"
+                    : reconcile.FailedStep, true));
         }
 
         dto.FailedArchives = failed;
