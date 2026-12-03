@@ -60,12 +60,16 @@ internal static class RestoreOutcome
         var notChecked = (reconcile?.NotCheckedRollups ?? [])
             .Select(n => new JobNotCheckedRollupDto(n.RollupRtId ?? string.Empty, n.Cause ?? string.Empty, n.Reason,
                 n.IsBlocking)).ToList();
+        if (reconcile is { Ok: false } && failed.Count == 0 && !notChecked.Any(n => n.IsBlocking))
+        {
+            notChecked.Add(new JobNotCheckedRollupDto(string.Empty, "ReconcileFailed",
+                reconcile.FailedStep ?? "the rollup reconcile did not finish", true));
+        }
 
         dto.FailedArchives = failed;
         dto.NotCheckedRollups = notChecked;
         dto.Warnings = notificationWarnings;
-        var needsAttention = failed.Count > 0 || notChecked.Any(n => n.IsBlocking) || reconcile is { Ok: false } ||
-                             notificationWarnings.Count > 0;
+        var needsAttention = failed.Count > 0 || notChecked.Any(n => n.IsBlocking) || notificationWarnings.Count > 0;
         dto.Outcome = needsAttention ? "SucceededWithWarnings" : "Succeeded";
         if (notificationWarnings.Count > 0)
         {
@@ -97,6 +101,8 @@ internal static class RestoreOutcome
     private sealed class ReconcileShape
     {
         public bool Ok { get; set; }
+
+        public string? FailedStep { get; set; }
 
         public List<FailedShape>? FailedArchives { get; set; }
 

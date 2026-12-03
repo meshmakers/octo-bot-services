@@ -4,7 +4,10 @@
 
 - AB#9286 New: the job answer (`JobDto`) of a restore carries `warnings`, one entry per failed tenant notification (each
   naming the recovery, run ClearCache for the tenant), and an empty list for a restore without; `reason` keeps the joined
-  text for clients that do not read the list. Needs octo-sdk with `JobDto.Warnings`. Docs: README "Restore: services that
+  text for clients that do not read the list. A rollup reconcile that failed (`ok: false`) with no failed archive or
+  blocking not-checked rollup to explain it is listed as one blocking not-checked entry with cause `ReconcileFailed`, so
+  a client that lets notification-only warnings pass still treats such a restore as not fully restored. Needs octo-sdk
+  with `JobDto.Warnings`. Docs: README "Restore: services that
   were not told about the tenant", `docs/repository-methods.md`. Tests: `RestoreOutcomeTests`.
 - AB#10108 Fix (security): the RT import job hands the caller's roles from `ImportRtCommandRequest.InitiatedByRoleNames`
   to the engine (`RtImportCallerContext.Roles`), which applies the caller's data-permission write rules. New job overload

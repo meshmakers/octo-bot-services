@@ -174,6 +174,24 @@ public class RestoreOutcomeTests
         var dto = Apply("""{"BackupFormatVersion":2,"RollupReconcile":{"Ok":false,"FailedStep":"repair failed"}}""");
 
         await Assert.That(dto.Outcome).IsEqualTo("SucceededWithWarnings");
+        await Assert.That(dto.NotCheckedRollups!.Single().IsBlocking).IsTrue();
+    }
+
+    [Test]
+    public async Task AReconcileThatFailed_WithANotificationWarning_IsAFailureNotAWarningOnly()
+    {
+        const string warning = "The tenant-created notification failed: run ClearCache for the tenant.";
+        var dto = Apply($$"""
+            {"BackupFormatVersion":2,"Archives":[],"RollupReconcile":{"Ok":false,"FailedStep":"repair failed"},
+             "NotificationWarnings":["{{warning}}"]}
+            """);
+
+        await Assert.That(dto.Outcome).IsEqualTo("SucceededWithWarnings");
+        await Assert.That(dto.Warnings!).IsEquivalentTo([warning]);
+        var blocking = dto.NotCheckedRollups!.Where(n => n.IsBlocking).ToList();
+        await Assert.That(blocking.Count).IsEqualTo(1);
+        await Assert.That(blocking[0].Cause).IsEqualTo("ReconcileFailed");
+        await Assert.That(blocking[0].Reason).IsEqualTo("repair failed");
     }
 
     private const string ClearCacheWarning = "Tenant 'tenant-1' was restored and attached to database 'db-1', but the " +

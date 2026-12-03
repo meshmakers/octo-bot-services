@@ -393,7 +393,9 @@ validated (`ValidateRollupsAsync`). A consistent restore needs no repair: the ma
 Otherwise `RepairRollupsAsync` (validate, repair, validate, synchronous inside the job) runs; it clears the marker only when the
 tenant validates ok afterwards. The result (`rollupReconcile`) carries per rollup the findings before, the repair steps with
 their status and the findings after. A failing step leaves the marker set and is named in `failedStep`; the restore itself has
-succeeded and the job does not fail.
+succeeded and the job does not fail. When no failed archive or blocking not-checked rollup explains it, the job answer
+(`JobDto.notCheckedRollups`) lists one blocking entry with cause `ReconcileFailed` and `failedStep` as its reason, so a client
+treats the tenant as not fully restored.
 
 **Fallback to format 1** (the job log names the reason; nothing else changes): no artifact store or a `FileSystem` store, an Azure
 store without an account key (managed identity is phase 2), a stream data repository without native copy
@@ -452,7 +454,7 @@ exception message followed by the warnings.
 What the clients show:
 
 - **octo-cli `Restore -w`** prints each entry of `warnings` (from an older bot: `reason`) and, when these are the only warnings,
-  ends with "restored with N warning(s)" and exit code 0. Failed archives and blocking not-checked rollups still end non-zero.
+  ends with "restored with N warning(s)" and exit code 0. Failed archives, blocking not-checked rollups and a rollup reconcile that failed (`ReconcileFailed`) still end non-zero.
   Older octo-cli versions fail with the generic "restored with warnings. The tenant is not fully restored." and exit non-zero.
 - **Refinery Studio** (restore view, `tenant-job.service.ts`) shows a warning notification that lists each entry of `warnings`
   (from an older bot: `reason`).
