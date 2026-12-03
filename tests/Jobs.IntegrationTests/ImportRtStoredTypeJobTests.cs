@@ -19,7 +19,7 @@ using NSubstitute;
 namespace Meshmakers.Octo.Backend.Jobs.IntegrationTests;
 
 /// <summary>
-///     AB#10499 (Tyr's closure condition 6 of AB#10489): the bot's ImportRt job, with the real engine on MongoDB and a
+///     AB#10499 (closure condition of AB#10489): the bot's ImportRt job, with the real engine on MongoDB and a
 ///     tenant without any data-policy rule, never overwrites an entity stored as another type. <c>ExportTest/Country</c>
 ///     and <c>ExportTest/Continent</c> share the collection of their root <c>Location</c>; an import file that names
 ///     <c>Country</c> with the rtId of a stored <c>Continent</c> fails the job and leaves the Continent as it was, for a
@@ -111,15 +111,27 @@ public class ImportRtStoredTypeJobTests
             exception = e;
         }
 
-        await Assert.That(exception).IsNotNull();
-        await Assert.That(exception!.ToString()).Contains(continentRtId.ToString());
+        // The refusal of the engine's stored-type step: the not-found answer for the named type and the rtId, not an
+        // earlier preflight that happens to name the rtId.
+        RuntimeRepositoryException? notFound = null;
+        for (var current = exception; current != null && notFound == null; current = current.InnerException)
+        {
+            notFound = current as RuntimeRepositoryException;
+        }
+
+        await Assert.That(notFound).IsNotNull();
+        await Assert.That(notFound!.Message).Contains(continentRtId.ToString());
+        await Assert.That(notFound.Message).Contains("not existing");
+        await Assert.That(notFound.Message).Contains(Country.FullName);
         var stored = await ReadRawAsync(fixture, continentRtId);
         await Assert.That(stored.CkTypeId!.FullName).IsEqualTo(Continent.FullName);
         await Assert.That(stored.GetAttributeValueOrDefault("Name")).IsEqualTo("Europe-10499");
     }
 
     [Test]
-    public async Task ImportRt_TheSameFileWithANewRtId_IsImported()
+    [Arguments(RtPrincipalKind.Client, new string[0])]
+    [Arguments(RtPrincipalKind.Interactive, new[] { "TenantManagement" })]
+    public async Task ImportRt_TheSameFileWithANewRtId_IsImported(RtPrincipalKind principalKind, string[] roles)
     {
         var fixture = await ExportEngineFixture.GetAsync();
         await fixture.ResetAsync();
@@ -127,7 +139,7 @@ public class ImportRtStoredTypeJobTests
         var newRtId = OctoObjectId.GenerateNewId();
 
         await Job(fixture, File(newRtId, Country.FullName, "Austria-10499")).ImportRtAsync(fixture.TenantId,
-            ImportStrategy.Upsert, Key, "caller-10499", RtPrincipalKind.Client, [], null);
+            ImportStrategy.Upsert, Key, "caller-10499", principalKind, roles, null);
 
         var repository = await RepositoryAsync(fixture);
         using var session = await repository.GetSessionAsync();
