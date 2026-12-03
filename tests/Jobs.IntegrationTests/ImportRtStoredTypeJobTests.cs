@@ -122,7 +122,7 @@ public class ImportRtStoredTypeJobTests
         await Assert.That(notFound).IsNotNull();
         await Assert.That(notFound!.Message).Contains(continentRtId.ToString());
         await Assert.That(notFound.Message).Contains("not existing");
-        await Assert.That(notFound.Message).Contains(Country.FullName);
+        await Assert.That(notFound.Message).Contains("for type 'ExportTest/Country'");
         var stored = await ReadRawAsync(fixture, continentRtId);
         await Assert.That(stored.CkTypeId!.FullName).IsEqualTo(Continent.FullName);
         await Assert.That(stored.GetAttributeValueOrDefault("Name")).IsEqualTo("Europe-10499");
