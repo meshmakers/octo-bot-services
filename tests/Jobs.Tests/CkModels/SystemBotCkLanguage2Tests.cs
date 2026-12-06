@@ -1,6 +1,7 @@
 using Meshmakers.Octo.ConstructionKit.Contracts;
 using Meshmakers.Octo.ConstructionKit.Contracts.DataTransferObjects;
 using Meshmakers.Octo.ConstructionKit.Contracts.ModelCatalogs;
+using Meshmakers.Octo.ConstructionKit.Engine.Versioning;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Meshmakers.Octo.Backend.Jobs.Tests.CkModels;
@@ -27,6 +28,25 @@ public class SystemBotCkLanguage2Tests
         return root;
     }
 
+    /// <summary>
+    ///     The System model the engine packages of this build ship (AddCkModelSystemV2), the same System the CK compile of
+    ///     System.Bot resolves against: the compiled model stamps the highest minEngineVersion of itself and that dependency.
+    /// </summary>
+    private static async Task<CkCompiledModelRoot> LoadEmbeddedSystemAsync()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddRuntimeEngine();
+        services.AddCkModelSystemV2();
+        await using var provider = services.BuildServiceProvider();
+
+        var embedded = provider.GetServices<ICkEmbeddedModel>().Single(m => m.ModelId.Name == "System");
+        var operationResult = new OperationResult();
+        var root = await embedded.GetCompiledModelRootAsync(operationResult);
+        await Assert.That(operationResult.HasErrors).IsFalse();
+        return root;
+    }
+
     [Test]
     public async Task EmbeddedModel_IsSystemBot_3_9_0_OnCkLanguage2_WithTheCkV2MinEngineVersion()
     {
@@ -37,13 +57,24 @@ public class SystemBotCkLanguage2Tests
         await Assert.That(root.ModelId.ToString()).IsEqualTo("System.Bot-3.9.0");
         await Assert.That(root.CkLanguage).IsEqualTo(2);
         // A ckLanguage 2 model always carries a minEngineVersion, so an engine without CK v2 refuses it (message 126)
-        // instead of reading it as a classic model; the compiler stamps it, the sources never set it. Pinned exactly: a
-        // higher value means every service below it can no longer import System.Bot. 3.7.0 (AB#8445) raised it from
-        // 3.5.1 to 3.5.67: the async method declares execution.mode, which the compiler stamps with the engine version
-        // that reads the field (AB#6925/AB#6926). 3.8.0 (AB#8447) adds methods with the same fields and keeps it. A further
-        // raise is again a deliberate rollout decision.
+        // instead of reading it as a classic model; the compiler stamps it, the sources never set it.
+        // The model's own minimum is pinned exactly: a higher value means every service below it can no longer import
+        // System.Bot. 3.7.0 (AB#8445) raised it from 3.5.1 to 3.5.67: the async method declares execution.mode, which the
+        // compiler stamps with the engine version that reads the field (AB#6925/AB#6926). 3.8.0 (AB#8447) adds methods
+        // with the same fields and keeps it. A further raise of the model's own minimum is a deliberate rollout decision.
+        var ownMinimum = CkEngineVersion.GetRequiredMinEngineVersion(root);
+        await Assert.That(ownMinimum).IsEqualTo(CkEngineVersion.ExecutionModeMinEngineVersion);
+        // The stamped value is the highest minimum of the model and its resolved System dependency (AB#10613): since
+        // System 2.11.0 (AB#10583, writeAccess blocks) that is CkEngineVersion.WriteAccessMinEngineVersion, which asks nothing
+        // of an engine beyond what System in the same tenant already asks. The expectation is derived from the System the
+        // build resolved, so a deliberate raise of System's minimum does not break this test; the model's own minimum
+        // above stays pinned.
+        var system = await LoadEmbeddedSystemAsync();
+        var resolvedSystem = (root.Dependencies ?? []).SingleOrDefault(d => d.Name == "System");
+        await Assert.That(resolvedSystem).IsEqualTo(system.ModelId);
         await Assert.That(root.MinEngineVersion).IsNotNull();
-        await Assert.That(Version.Parse(root.MinEngineVersion!)).IsEqualTo(new Version(3, 5, 67));
+        await Assert.That(root.MinEngineVersion)
+            .IsEqualTo(CkEngineVersion.Max([ownMinimum, system.MinEngineVersion]));
     }
 
     /// <summary>

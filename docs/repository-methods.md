@@ -72,6 +72,11 @@ method this service hosts. User documentation: README "Repository dump as an asy
 - `system/v1/jobs` (System API `JobsController`) carries `[OctoRestDeprecated(Wave = BotRestDeprecation.JobsWave1)]`; dates only from
   configuration. Keep the sunset unset until every job type has a handle.
 - CK model: 3.8.0 = additions only (Minor), `minEngineVersion` stays 3.5.67; enum `ArchiveImportMode` keys = REST enum keys (test).
+- `minEngineVersion` compiled against System 2.11.0 (AB#10583, writeAccess blocks) is 3.5.71: the compiler stamps the highest
+  minimum of the model (still 3.5.67, `CkEngineVersion.ExecutionModeMinEngineVersion`) and its dependencies. The published 3.9.0
+  keeps 3.5.67; the publish gate treats `minEngineVersion` as compiler-stamped metadata, so the rebuild is equivalent and not
+  published again (AB#10613). The test pins the model's own minimum through the engine constant and derives the stamped one
+  from the System the build resolved, not from literals.
 - Tests: see README.
 
 ## Restore refusal of service-managed CK models
