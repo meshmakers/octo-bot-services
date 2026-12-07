@@ -88,9 +88,10 @@ Its failure `Error` starts with `RESTORE_SYSTEM_MODEL_REFUSED` and names model, 
 message as it is, followed by the engine's tenant-notification warnings (`TenantNotificationWarnings`): the engine checks
 once before anything is dropped and once more before the attach, and a refusal of the second check comes after
 `dropExistingTenant` dropped the existing tenant, possibly with a failed tenant-deleted notification. Any other restore
-failure names the step and the tool's own error text only (`CommandExecutionFailed`: the last line of the tool's error
-output, connection strings and paths replaced, never the command line) and logs the full command result. The `Restore-1` method
-reports it as `RESTORE_FAILED` like every failed restore job, so System.Bot needs no new declared error. Tests:
+failure names the step and the tool's own error text only (`CommandExecutionFailed`: the tool's last `Failed:` line,
+also inside the engine's staging-restore message, else the last line of its error output that is not only punctuation;
+connection strings and paths replaced, quoted paths with spaces included; never the command line) and logs the full
+command result. The `Restore-1` method reports it as `RESTORE_FAILED` like every failed restore job, so System.Bot needs no new declared error. Tests:
 `RestoreRepositoryJobTests.Run_SystemModelRefusal_*`, `PreSweepDumpRestoreJobTests.RestoreJob_SystemModelRefusal_*`.
 
 ## Restore jobs report failed tenant notifications (System.Bot 3.9.0)

@@ -182,7 +182,7 @@ public class RestoreRepositoryJobTests
         "mongorestore --uri mongodb://***:***@db-host.internal:27017/?authSource=admin --username system-admin-account " +
         "--archive=/var/octo/scratch/restore-1.gz --gzip --drop";
 
-    private const string ToolCause = "stream or file does not appear to be a mongodump archive";
+    private const string ToolCause = "gzip: invalid header";
 
     private static CommandResult FailedMongorestore(string error, string output = "") => new()
     {
@@ -193,6 +193,15 @@ public class RestoreRepositoryJobTests
         Error = error
     };
 
+    private static string MongorestoreStderr(string failedLine) =>
+        "2026-01-01T10:00:00.000+0000\tpreparing collections to restore from\n" +
+        $"2026-01-01T10:00:00.010+0000\t{failedLine}\n" +
+        "2026-01-01T10:00:00.020+0000\t0 document(s) restored successfully. 0 document(s) failed to restore.\n";
+
+    private static string StagedRestoreFailure(string toolStderr) =>
+        "The restore of tenant 'tenant-1' failed before the existing tenant was replaced: the dump could not be " +
+        $"restored into the staging database ({toolStderr}). The existing tenant 'tenant-1' was not changed.";
+
     private static readonly string[] Internals =
         ["--uri", "--username", "--archive", "mongodb://", "***", "db-host.internal", "system-admin-account", "/var/octo"];
 
@@ -200,35 +209,79 @@ public class RestoreRepositoryJobTests
     public async Task Run_MongorestoreFailure_ErrorNamesTheStepAndTheToolErrorText()
     {
         var exception = await Assert.That(async () => await RunWithEngineResultAsync(FailedMongorestore(
-                "2026-01-01T10:00:00.000+0000\tpreparing collections to restore from\n" +
-                $"2026-01-01T10:00:00.010+0000\tFailed: {ToolCause}\n")))
+                StagedRestoreFailure(MongorestoreStderr($"Failed: {ToolCause}")))))
             .Throws<JobFailedException>();
 
         await Assert.That(exception!.Message).StartsWith("Restore failed in step mongorestore:");
         await Assert.That(exception.Message).Contains(ToolCause);
+        await Assert.That(exception.Message).DoesNotContain("document(s)");
+        await Assert.That(exception.Message).DoesNotContain("staging database");
+    }
+
+    [Test]
+    public async Task Run_MongorestoreFailureWithoutAStagedRestore_ErrorNamesTheToolErrorTextNotTheCounts()
+    {
+        var exception = await Assert.That(async () => await RunWithEngineResultAsync(FailedMongorestore(
+                MongorestoreStderr($"Failed: {ToolCause}"))))
+            .Throws<JobFailedException>();
+
+        await Assert.That(exception!.Message).StartsWith("Restore failed in step mongorestore:");
+        await Assert.That(exception.Message).Contains(ToolCause);
+        await Assert.That(exception.Message).DoesNotContain("document(s)");
+    }
+
+    [Test]
+    public async Task Run_MongorestoreFailureOnAQuotedPathWithASpace_ErrorKeepsTheCauseAndHidesTheWholePath()
+    {
+        const string failedLine = "Failed: octo_tenant_1.rtEntities: error restoring from archive " +
+                                  @"`C:\Users\Jane Doe\AppData\Local\Temp\octo-bot\scratch\3949.restore`: " +
+                                  "error demultiplexing archive; archive io error";
+
+        var exception = await Assert.That(async () => await RunWithEngineResultAsync(FailedMongorestore(
+                StagedRestoreFailure(MongorestoreStderr(failedLine)))))
+            .Throws<JobFailedException>();
+
+        await Assert.That(exception!.Message).StartsWith("Restore failed in step mongorestore:");
+        await Assert.That(exception.Message).Contains("error demultiplexing");
+        foreach (var pathPart in new[] { "Jane", "Doe", "AppData", "octo-bot", "3949.restore" })
+        {
+            await Assert.That(exception.Message).DoesNotContain(pathPart);
+        }
     }
 
     [Test]
     [Arguments($"Failed: {ToolCause}")]
     [Arguments("Failed: /var/octo/scratch/restore-1.gz: unexpected EOF")]
     [Arguments("Failed: error connecting to mongodb://***:***@db-host.internal:27017/?authSource=admin")]
-    [Arguments(@"Failed to start process 'mongorestore': An error occurred trying to start process 'mongorestore' " +
-               @"with working directory 'C:\var\octo\bin'. The system cannot find the file specified.")]
-    public async Task Run_MongorestoreFailure_ErrorCarriesNoCommandLineConnectionStringPathOrAccount(string toolError)
+    public async Task Run_MongorestoreFailure_ErrorCarriesNoCommandLineConnectionStringPathOrAccount(string failedLine)
     {
-        var exception = await Assert.That(async () => await RunWithEngineResultAsync(FailedMongorestore(toolError)))
+        var exception = await Assert.That(async () => await RunWithEngineResultAsync(FailedMongorestore(
+                StagedRestoreFailure(MongorestoreStderr(failedLine)))))
             .Throws<JobFailedException>();
 
-        foreach (var internalDetail in Internals.Append(@"C:\var"))
+        foreach (var internalDetail in Internals)
         {
             await Assert.That(exception!.Message).DoesNotContain(internalDetail);
         }
     }
 
     [Test]
+    public async Task Run_MongorestoreProcessDoesNotStart_ErrorCarriesNoPath()
+    {
+        var exception = await Assert.That(async () => await RunWithEngineResultAsync(FailedMongorestore(
+                @"Failed to start process 'mongorestore': An error occurred trying to start process 'mongorestore' " +
+                @"with working directory 'C:\var\octo\bin'. The system cannot find the file specified.")))
+            .Throws<JobFailedException>();
+
+        await Assert.That(exception!.Message).StartsWith("Restore failed in step mongorestore:");
+        await Assert.That(exception.Message).DoesNotContain(@"C:\var");
+    }
+
+    [Test]
     public async Task Run_MongorestoreFailure_LogsTheFullDetail()
     {
-        await Assert.That(async () => await RunWithEngineResultAsync(FailedMongorestore($"Failed: {ToolCause}")))
+        await Assert.That(async () => await RunWithEngineResultAsync(FailedMongorestore(
+                StagedRestoreFailure(MongorestoreStderr($"Failed: {ToolCause}")))))
             .Throws<JobFailedException>();
 
         var errorLogs = _logger.ReceivedCalls()
@@ -246,7 +299,8 @@ public class RestoreRepositoryJobTests
                                      "the tenant.";
 
         var exception = await Assert.That(async () =>
-                await RunWithEngineResultAsync(FailedMongorestore($"Failed: {ToolCause}", deleteWarning)))
+                await RunWithEngineResultAsync(FailedMongorestore(
+                    StagedRestoreFailure(MongorestoreStderr($"Failed: {ToolCause}")), deleteWarning)))
             .Throws<JobFailedException>();
 
         await Assert.That(exception!.Message).Contains("run ClearCache for the tenant");

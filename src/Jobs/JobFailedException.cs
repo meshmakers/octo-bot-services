@@ -76,7 +76,8 @@ public partial class JobFailedException : Exception
 
     /// <summary>
     ///     The job failure of a failed mongodump or mongorestore run: the operation, the failing step and the tool's own
-    ///     error text (the last line of its error output, connection strings and file system paths replaced), followed by
+    ///     error text (its last <c>Failed:</c> line, also inside the engine's staging-restore message, else the last line of
+    ///     its error output that is not only punctuation; connection strings and file system paths replaced), followed by
     ///     the engine's tenant-notification warnings. The command line never reaches the job error: its options name
     ///     internal paths, the database host and the system account. The full command result is logged as an error.
     /// </summary>
@@ -100,19 +101,23 @@ public partial class JobFailedException : Exception
 
     private static string ToolErrorText(CommandResult commandResult)
     {
-        var lastLine = (commandResult.Error ?? string.Empty)
-            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .LastOrDefault();
-        if (string.IsNullOrEmpty(lastLine))
+        var lines = (commandResult.Error ?? string.Empty)
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var toolLine = lines.Select(line => ToolFailedLine().Match(line)).LastOrDefault(match => match.Success)?.Value
+                       ?? lines.Select(line => ToolLogTimestamp().Replace(line, string.Empty))
+                           .LastOrDefault(line => line.Any(char.IsLetterOrDigit));
+        if (string.IsNullOrEmpty(toolLine))
         {
             return $"exit code {commandResult.ExitCode}";
         }
 
-        var text = ToolLogTimestamp().Replace(lastLine, string.Empty);
-        text = ConnectionString().Replace(text, "<connection string>");
-        text = QuotedPath().Replace(text, "'<path>'");
+        var text = ConnectionString().Replace(toolLine, "<connection string>");
+        text = QuotedPath().Replace(text, "${quote}<path>${quote}");
         return UnquotedPath().Replace(text, "<path>");
     }
+
+    [GeneratedRegex(@"(?<!\w)Failed: .*$")]
+    private static partial Regex ToolFailedLine();
 
     [GeneratedRegex(@"^\d{4}-\d{2}-\d{2}T\S+\s+")]
     private static partial Regex ToolLogTimestamp();
@@ -120,9 +125,9 @@ public partial class JobFailedException : Exception
     [GeneratedRegex(@"mongodb(?:\+srv)?://\S+", RegexOptions.IgnoreCase)]
     private static partial Regex ConnectionString();
 
-    [GeneratedRegex(@"'(?:[A-Za-z]:[\\/]|\\\\|/)[^']*'")]
+    [GeneratedRegex(@"(?<quote>['""`])(?:[A-Za-z]:[\\/]|\\\\|/)(?:(?!\k<quote>).)*\k<quote>")]
     private static partial Regex QuotedPath();
 
-    [GeneratedRegex(@"(?<![\w<])(?:[A-Za-z]:[\\/]|\\\\|/)[^\s'"":,;]+")]
+    [GeneratedRegex(@"(?<![\w<])(?:[A-Za-z]:[\\/]|\\\\|/)[^\s'""`:,;]+")]
     private static partial Regex UnquotedPath();
 }
