@@ -1,3 +1,4 @@
+using Meshmakers.Octo.Runtime.Contracts;
 using Meshmakers.Common.Shared.Services;
 using Meshmakers.Octo.Backend.Jobs.Commands;
 using Meshmakers.Octo.Common.DistributionEventHub.Services;
@@ -45,11 +46,14 @@ public class ExportModelJob : IExportModelJob
             // AB#6734: a job without caller context (enqueued by an older asset repository) fails before
             // anything is read or written - an export is never run as the system.
             var securityContext = ExportCallerContext.Require(rtByQueryCommandRequest.TenantId, "query",
-                rtByQueryCommandRequest.InitiatedBySubjectId, rtByQueryCommandRequest.InitiatedByRoleNames);
+                rtByQueryCommandRequest.InitiatedBySubjectId, rtByQueryCommandRequest.InitiatedByRoleNames,
+                rtByQueryCommandRequest.InitiatedByClientId);
 
+            // AB#10592: the service log names the caller's client id, never its subject (a user's sub).
             _logger.LogInformation(
-                "Preparing output file for query \'{QueryId}\' of tenant \'{TenantId}\' for subject \'{SubjectId}\'",
-                rtByQueryCommandRequest.QueryId, rtByQueryCommandRequest.TenantId, securityContext.SubjectId);
+                "Preparing output file for query \'{QueryId}\' of tenant \'{TenantId}\' for client \'{ClientId}\'",
+                rtByQueryCommandRequest.QueryId, rtByQueryCommandRequest.TenantId,
+                RtLoggableCaller.Name(securityContext.ClientId));
             var tempFile = Path.GetTempFileName();
 
             _logger.LogInformation("Starting export of file \'{TempFile}\'", tempFile);
@@ -80,11 +84,12 @@ public class ExportModelJob : IExportModelJob
         {
             // AB#6734: see ExportRtModelByQueryAsync.
             var securityContext = ExportCallerContext.Require(rtByDeepGraphCommandRequest.TenantId, "deep graph",
-                rtByDeepGraphCommandRequest.InitiatedBySubjectId, rtByDeepGraphCommandRequest.InitiatedByRoleNames);
+                rtByDeepGraphCommandRequest.InitiatedBySubjectId, rtByDeepGraphCommandRequest.InitiatedByRoleNames,
+                rtByDeepGraphCommandRequest.InitiatedByClientId);
 
             _logger.LogInformation(
-                "Preparing output file for deep graph of tenant \'{TenantId}\' for subject \'{SubjectId}\'",
-                rtByDeepGraphCommandRequest.TenantId, securityContext.SubjectId);
+                "Preparing output file for deep graph of tenant \'{TenantId}\' for client \'{ClientId}\'",
+                rtByDeepGraphCommandRequest.TenantId, RtLoggableCaller.Name(securityContext.ClientId));
             var tempFile = Path.GetTempFileName();
 
             _logger.LogInformation("Starting export of file \'{TempFile}\'", tempFile);

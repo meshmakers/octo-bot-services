@@ -127,4 +127,30 @@ public interface IImportModelJob
     Task ImportRtAsync(string tenantId, ImportStrategy importStrategy, string key, string? initiatedBySubjectId,
         RtPrincipalKind initiatedByPrincipalKind, IReadOnlyList<string>? initiatedByRoleNames,
         IBotCancellationToken? cancellationToken);
+
+    /// <summary>
+    ///     Imports a runtime model on behalf of the caller that started the import through the API, as the overload with
+    ///     roles does, and names the caller's OAuth client (AB#10592): the engine's write-guard log lines of the import
+    ///     name the client by <paramref name="initiatedByClientId" />, never by the subject.
+    /// </summary>
+    /// <param name="tenantId">The corresponding tenant</param>
+    /// <param name="importStrategy">The import strategy to use</param>
+    /// <param name="key">The key definition in redis</param>
+    /// <param name="initiatedBySubjectId">Subject id of the caller; a missing one is still protected, never system</param>
+    /// <param name="initiatedByPrincipalKind">Kind of the caller, as derived by the producer from its token</param>
+    /// <param name="initiatedByRoleNames">Role names of the caller from its token; null: judged without roles</param>
+    /// <param name="initiatedByClientId">
+    ///     The <c>client_id</c> of the caller's token; null (or a value the engine's rule refuses) names the client
+    ///     <c>none</c>. Grants nothing.
+    /// </param>
+    /// <param name="cancellationToken">A cancellation token to abort the job</param>
+    /// <remarks>
+    ///     The overloads without a client id stay for jobs enqueued before AB#10592; their lines name the client
+    ///     <c>none</c>.
+    /// </remarks>
+    [JobDisplayName("Importing Runtime Metadata to tenant '{0}'")]
+    [AutomaticRetry(Attempts = 0, OnAttemptsExceeded = AttemptsExceededAction.Fail)]
+    Task ImportRtAsync(string tenantId, ImportStrategy importStrategy, string key, string? initiatedBySubjectId,
+        RtPrincipalKind initiatedByPrincipalKind, IReadOnlyList<string>? initiatedByRoleNames,
+        string? initiatedByClientId, IBotCancellationToken? cancellationToken);
 }
