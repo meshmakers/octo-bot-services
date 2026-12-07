@@ -130,7 +130,7 @@ public interface IImportModelJob
 
     /// <summary>
     ///     Imports a runtime model on behalf of the caller that started the import through the API, as the overload with
-    ///     roles does, and names the caller's OAuth client (AB#10592): the engine's write-guard log lines of the import
+    ///     roles does, and names the caller's OAuth client: the engine's write-guard log lines of the import
     ///     name the client by <paramref name="initiatedByClientId" />, never by the subject.
     /// </summary>
     /// <param name="tenantId">The corresponding tenant</param>
@@ -145,7 +145,7 @@ public interface IImportModelJob
     /// </param>
     /// <param name="cancellationToken">A cancellation token to abort the job</param>
     /// <remarks>
-    ///     The overloads without a client id stay for jobs enqueued before AB#10592; their lines name the client
+    ///     The overloads without a client id stay for jobs enqueued before the client id was passed; their lines name the client
     ///     <c>none</c>.
     /// </remarks>
     [JobDisplayName("Importing Runtime Metadata to tenant '{0}'")]

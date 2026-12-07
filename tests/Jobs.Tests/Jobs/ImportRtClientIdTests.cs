@@ -7,6 +7,7 @@ using Meshmakers.Octo.Backend.BotServices.Consumers;
 using Meshmakers.Octo.Backend.Jobs.Commands;
 using Meshmakers.Octo.Backend.Jobs.Jobs;
 using Meshmakers.Octo.Common.DistributionEventHub.Consumers;
+using Meshmakers.Octo.ConstructionKit.Contracts;
 using Meshmakers.Octo.Common.DistributionEventHub.Payloads;
 using Meshmakers.Octo.Common.DistributionEventHub.Services;
 using Meshmakers.Octo.Runtime.Contracts;
@@ -21,10 +22,10 @@ using NSubstitute.Core;
 namespace Meshmakers.Octo.Backend.Jobs.Tests.Jobs;
 
 /// <summary>
-///     AB#10592 — the bot names the caller of an RT import (and of an export) by the client id of its token, never by its
+///     The bot names the caller of an RT import (and of an export) by the client id of its token, never by its
 ///     <c>sub</c>: the consumer enqueues <c>ImportRtCommandRequest.InitiatedByClientId</c>, the job hands it to the
 ///     engine (<see cref="RtImportCallerContext.ClientId" />) and its own log line names it. A message or job without one
-///     (older producer, queued before AB#10592) names the client <c>none</c>.
+///     (older producer, queued before the client id was passed) names the client <c>none</c>.
 /// </summary>
 public class ImportRtClientIdTests
 {
@@ -143,6 +144,52 @@ public class ImportRtClientIdTests
 
         await Assert.That(context.ClientId).IsEqualTo("octo-studio");
         await Assert.That(withoutClient.ClientId).IsNull();
+    }
+
+    [Test]
+    public async Task ExportJobs_PreparationLines_NameTheClient_NeverTheSub()
+    {
+        var logger = new ExportLogger();
+        var byQuery = Substitute.For<IExportRtModelByQueryCommand>();
+        var byDeepGraph = Substitute.For<IExportRtModelByDeepGraphCommand>();
+        // Stop after the preparation line: the export itself is not under test here.
+        byQuery.ExportAsync(Arg.Any<string>(), Arg.Any<OctoObjectId>(), Arg.Any<RtSecurityContext>(), Arg.Any<string>(),
+                Arg.Any<CancellationToken?>())
+            .Returns<Task>(_ => throw new InvalidOperationException("stop"));
+        byDeepGraph.ExportAsync(Arg.Any<string>(), Arg.Any<ExportRtByDeepGraphCommandRequest>(),
+                Arg.Any<RtSecurityContext>(), Arg.Any<string>(), Arg.Any<CancellationToken?>())
+            .Returns<Task>(_ => throw new InvalidOperationException("stop"));
+        var job = new ExportModelJob(logger, _cacheService, Substitute.For<ICompressionService>(), byQuery, byDeepGraph);
+
+        await Assert.That(async () => await job.ExportRtModelByQueryAsync(
+            new ExportRtByQueryCommandRequest("tenant-1", OctoObjectId.GenerateNewId())
+            {
+                InitiatedBySubjectId = UserSub, InitiatedByRoleNames = ["Reader"], InitiatedByClientId = "octo-studio"
+            }, null)).Throws<InvalidOperationException>();
+        await Assert.That(async () => await job.ExportRtModelByDeepGraphAsync(
+            new ExportRtByDeepGraphCommandRequest("tenant-1", [OctoObjectId.GenerateNewId()],
+                new RtCkId<CkTypeId>("System/Entity"))
+            {
+                InitiatedBySubjectId = UserSub, InitiatedByRoleNames = ["Reader"], InitiatedByClientId = "octo-studio"
+            }, null)).Throws<InvalidOperationException>();
+
+        await Assert.That(logger.Messages.Count(m => m.Contains("for client 'octo-studio'"))).IsEqualTo(2);
+        foreach (var message in logger.Messages)
+        {
+            await Assert.That(message).DoesNotContain(UserSub);
+        }
+    }
+
+    private sealed class ExportLogger : ILogger<ExportModelJob>
+    {
+        public List<string> Messages { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => Messages.Add(formatter(state, exception));
     }
 
     private sealed class CapturingLogger : ILogger<ImportModelJob>

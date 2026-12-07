@@ -28,7 +28,7 @@ public static class ExportCallerContext
     }
 
     /// <summary>
-    ///     Creates the user context of the caller, naming its OAuth client for the engine's log lines (AB#10592), or
+    ///     Creates the user context of the caller, naming its OAuth client for the engine's log lines, or
     ///     throws when the request carries no caller identity.
     /// </summary>
     /// <param name="tenantId">Tenant of the export (for the message)</param>

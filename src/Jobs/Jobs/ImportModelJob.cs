@@ -179,7 +179,7 @@ public class ImportModelJob : IImportModelJob
         string? initiatedBySubjectId, RtPrincipalKind initiatedByPrincipalKind,
         IReadOnlyList<string>? initiatedByRoleNames, IBotCancellationToken? cancellationToken)
     {
-        // A job enqueued before AB#10592 carries no client id: the import's log lines name the client 'none'.
+        // A job enqueued before the client id was passed carries no client id: the import's log lines name the client 'none'.
         return ImportRtAsync(tenantId, importStrategy, key, initiatedBySubjectId, initiatedByPrincipalKind,
             initiatedByRoleNames, null, cancellationToken);
     }
@@ -202,7 +202,7 @@ public class ImportModelJob : IImportModelJob
             // blueprint-lock protection of opted-in CK types, AB#8705 the principal kind that types with a
             // writeAccess block (AB#8574) check, and AB#10108 the caller's roles, by which the engine applies the
             // caller's data-permission write rules (no roles: judged as a caller without roles, fail closed).
-            // AB#10592: the client id names the caller in the engine's log lines (never the subject); grants nothing.
+            // The client id names the caller in the engine's log lines (never the subject); grants nothing.
             var caller = (initiatedByRoleNames == null
                     ? RtImportCallerContext.UserInitiated(initiatedBySubjectId, initiatedByPrincipalKind)
                     : RtImportCallerContext.UserInitiated(initiatedBySubjectId, initiatedByPrincipalKind,

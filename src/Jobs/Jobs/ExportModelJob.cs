@@ -49,7 +49,7 @@ public class ExportModelJob : IExportModelJob
                 rtByQueryCommandRequest.InitiatedBySubjectId, rtByQueryCommandRequest.InitiatedByRoleNames,
                 rtByQueryCommandRequest.InitiatedByClientId);
 
-            // AB#10592: the service log names the caller's client id, never its subject (a user's sub).
+            // The service log names the caller's client id, never its subject (a user's sub).
             _logger.LogInformation(
                 "Preparing output file for query \'{QueryId}\' of tenant \'{TenantId}\' for client \'{ClientId}\'",
                 rtByQueryCommandRequest.QueryId, rtByQueryCommandRequest.TenantId,
