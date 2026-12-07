@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Meshmakers.Octo.Runtime.Contracts;
 using Meshmakers.Octo.Services.Infrastructure.Configuration;
 using Meshmakers.Octo.Services.Infrastructure.Services;
 using Microsoft.Extensions.Options;
@@ -160,10 +161,9 @@ internal sealed class JobTenantAccessGuard(
         }
 
         logger.LogWarning(
-            "Denied: subject '{Subject}' (client '{ClientId}') accesses job '{JobId}' of tenant '{JobTenantId}' that " +
-            "belongs to another subject; the artifact of a runtime-data export is bound to the user who requested " +
-            "it (AB#6734)",
-            callerSubject ?? "<none>", user.FindFirstValue(ClientIdClaimType) ?? "<none>", jobId, jobTenantId);
+            "Denied: client '{ClientId}' accesses job '{JobId}' of tenant '{JobTenantId}' that belongs to another " +
+            "subject; the artifact of a runtime-data export is bound to the user who requested it (AB#6734)",
+            LoggedClient(user), jobId, jobTenantId);
         return false;
     }
 
@@ -183,29 +183,28 @@ internal sealed class JobTenantAccessGuard(
             // widens access and denies nothing new, so the grant log is the only record of who
             // actually uses it. Securing a child tenant includes fetching the file that was secured.
             logger.LogInformation(
-                "User token of subject '{Subject}' (client '{ClientId}') was issued for tenant '{TokenTenantId}' " +
+                "User token of client '{ClientId}' was issued for tenant '{TokenTenantId}' " +
                 "and accesses job '{JobId}' of its child tenant '{JobTenantId}'; allowed by the parent-tenant " +
                 "administration rule (AB#5060, AB#5070)",
-                Subject(user), user.FindFirstValue(ClientIdClaimType) ?? "<none>", tokenTenantId, jobId,
-                jobTenantId);
+                LoggedClient(user), tokenTenantId, jobId, jobTenantId);
             return true;
         }
 
         if (options.Value.UserTokenEnforcement == UserTokenTenantEnforcementMode.Enforce)
         {
             logger.LogWarning(
-                "Denied: user token of subject '{Subject}' (client '{ClientId}') was issued for tenant " +
+                "Denied: user token of client '{ClientId}' was issued for tenant " +
                 "'{TokenTenantId}' but accesses job '{JobId}' of tenant '{JobTenantId}' (AB#5070)",
-                Subject(user), user.FindFirstValue(ClientIdClaimType) ?? "<none>",
+                LoggedClient(user),
                 string.IsNullOrEmpty(tokenTenantId) ? "<none>" : tokenTenantId, jobId, jobTenantId);
             return false;
         }
 
         logger.LogWarning(
-            "User token of subject '{Subject}' (client '{ClientId}') was issued for tenant '{TokenTenantId}' " +
+            "User token of client '{ClientId}' was issued for tenant '{TokenTenantId}' " +
             "but accesses job '{JobId}' of tenant '{JobTenantId}'. This would be denied with " +
             "UserTokenEnforcement=Enforce (AB#5054, AB#5070)",
-            Subject(user), user.FindFirstValue(ClientIdClaimType) ?? "<none>",
+            LoggedClient(user),
             string.IsNullOrEmpty(tokenTenantId) ? "<none>" : tokenTenantId, jobId, jobTenantId);
         return true;
     }
@@ -224,7 +223,7 @@ internal sealed class JobTenantAccessGuard(
             logger.LogDebug(
                 "Service token of client '{ClientId}' is allow-listed for cross-tenant access; job " +
                 "'{JobId}' of tenant '{JobTenantId}' not checked",
-                clientId, jobId, jobTenantId);
+                LoggedClient(user), jobId, jobTenantId);
             return true;
         }
 
@@ -240,7 +239,8 @@ internal sealed class JobTenantAccessGuard(
             logger.LogWarning(
                 "Denied: service token of client '{ClientId}' was issued for tenant '{TokenTenantId}' but " +
                 "accesses job '{JobId}' of tenant '{JobTenantId}' (AB#5032, AB#5070)",
-                clientId, string.IsNullOrEmpty(tokenTenantId) ? "<none>" : tokenTenantId, jobId, jobTenantId);
+                LoggedClient(user), string.IsNullOrEmpty(tokenTenantId) ? "<none>" : tokenTenantId, jobId,
+                jobTenantId);
             return false;
         }
 
@@ -248,7 +248,7 @@ internal sealed class JobTenantAccessGuard(
             "Service token of client '{ClientId}' was issued for tenant '{TokenTenantId}' but accesses job " +
             "'{JobId}' of tenant '{JobTenantId}'. This would be denied with ServiceTokenEnforcement=Enforce " +
             "(AB#5032, AB#5070)",
-            clientId, string.IsNullOrEmpty(tokenTenantId) ? "<none>" : tokenTenantId, jobId, jobTenantId);
+            LoggedClient(user), string.IsNullOrEmpty(tokenTenantId) ? "<none>" : tokenTenantId, jobId, jobTenantId);
         return true;
     }
 
@@ -293,8 +293,11 @@ internal sealed class JobTenantAccessGuard(
             jobId);
     }
 
-    private static string Subject(ClaimsPrincipal user)
-    {
-        return user.FindFirstValue("sub") ?? user.FindFirstValue(ClaimTypes.NameIdentifier) ?? "<none>";
-    }
+    /// <summary>
+    ///     The caller as every log line of this guard names it (AB#10636): the token's client id through the engine's
+    ///     shared rule (<see cref="RtLoggableCaller.ClientIdFrom" />: exactly the <c>client_id</c> claim, sanitized,
+    ///     <c>none</c> when missing), never the <c>sub</c>. The decisions keep reading the raw claims.
+    /// </summary>
+    private static string LoggedClient(ClaimsPrincipal user) =>
+        RtLoggableCaller.ClientName(RtLoggableCaller.ClientIdFrom(user));
 }

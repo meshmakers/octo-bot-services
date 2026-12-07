@@ -47,7 +47,7 @@ internal static class JobStarterRecorder
         catch (Exception e)
         {
             logger.LogWarning(e,
-                "Could not record the starting subject of job '{JobId}' for tenant '{TenantId}'; the job " +
+                "Could not record the starter of job '{JobId}' for tenant '{TenantId}'; the job " +
                 "itself was enqueued (AB#5070)",
                 jobId, tenantId);
         }
