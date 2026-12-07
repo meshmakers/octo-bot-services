@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **AB#10592** (security) — the RT import names the caller's client: the consumer enqueues
+  `ImportRtCommandRequest.InitiatedByClientId` with a new `IImportModelJob.ImportRtAsync` overload (the older overloads
+  stay for queued jobs and name the client `none`), the job hands it to the engine (`RtImportCallerContext.ClientId`),
+  and the job's blueprint-lock summary line and the export jobs' preparation lines name `client '<id>'` instead of the
+  subject. Export sessions carry the client id too (`ExportCallerContext.Require(..., clientId)`). Needs the engine and
+  common-services packages of AB#10592. A rollback of bot-services strands queued imports that use the new
+  signature (they fail without retry; run them again), as with the roles overload of AB#10108.
+
 - AB#9286 New: the job answer (`JobDto`) of a restore carries `warnings`, one entry per failed tenant notification (each
   naming the recovery, run ClearCache for the tenant), and an empty list for a repository restore without (`null` for a pre-sweep dump restore without warnings and other jobs); `reason` keeps the joined
   text for clients that do not read the list. A rollup reconcile that failed (`ok: false`) with no failed archive or

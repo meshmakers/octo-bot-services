@@ -175,9 +175,20 @@ public class ImportModelJob : IImportModelJob
     }
 
     /// <inheritdoc />
-    public async Task ImportRtAsync(string tenantId, ImportStrategy importStrategy, string key,
+    public Task ImportRtAsync(string tenantId, ImportStrategy importStrategy, string key,
         string? initiatedBySubjectId, RtPrincipalKind initiatedByPrincipalKind,
         IReadOnlyList<string>? initiatedByRoleNames, IBotCancellationToken? cancellationToken)
+    {
+        // A job enqueued before the client id was passed carries no client id: the import's log lines name the client 'none'.
+        return ImportRtAsync(tenantId, importStrategy, key, initiatedBySubjectId, initiatedByPrincipalKind,
+            initiatedByRoleNames, null, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public async Task ImportRtAsync(string tenantId, ImportStrategy importStrategy, string key,
+        string? initiatedBySubjectId, RtPrincipalKind initiatedByPrincipalKind,
+        IReadOnlyList<string>? initiatedByRoleNames, string? initiatedByClientId,
+        IBotCancellationToken? cancellationToken)
     {
         try
         {
@@ -191,10 +202,12 @@ public class ImportModelJob : IImportModelJob
             // blueprint-lock protection of opted-in CK types, AB#8705 the principal kind that types with a
             // writeAccess block (AB#8574) check, and AB#10108 the caller's roles, by which the engine applies the
             // caller's data-permission write rules (no roles: judged as a caller without roles, fail closed).
-            var caller = initiatedByRoleNames == null
-                ? RtImportCallerContext.UserInitiated(initiatedBySubjectId, initiatedByPrincipalKind)
-                : RtImportCallerContext.UserInitiated(initiatedBySubjectId, initiatedByPrincipalKind,
-                    initiatedByRoleNames);
+            // The client id names the caller in the engine's log lines (never the subject); grants nothing.
+            var caller = (initiatedByRoleNames == null
+                    ? RtImportCallerContext.UserInitiated(initiatedBySubjectId, initiatedByPrincipalKind)
+                    : RtImportCallerContext.UserInitiated(initiatedBySubjectId, initiatedByPrincipalKind,
+                        initiatedByRoleNames))
+                .WithClientId(initiatedByClientId);
             await _importRtModelCommand.ImportAsCallerAsync(tenantRepository, tempFile.Item1, tempFile.Item2,
                 importStrategy, caller, cancellationToken?.ShutdownToken);
 
@@ -202,8 +215,8 @@ public class ImportModelJob : IImportModelJob
             if (lockSummary.HasFindings)
             {
                 _logger.LogWarning(
-                    "Import to \'{TenantId}\' by \'{SubjectId}\': {StrippedAttributes} blueprint attribute value(s) of {StrippedEntities} entity(ies) were removed, {Audited} locked entity(ies) were overwritten under an audit-only policy",
-                    tenantId, initiatedBySubjectId, lockSummary.StrippedAttributeCount,
+                    "Import to \'{TenantId}\' by client \'{ClientId}\': {StrippedAttributes} blueprint attribute value(s) of {StrippedEntities} entity(ies) were removed, {Audited} locked entity(ies) were overwritten under an audit-only policy",
+                    tenantId, RtLoggableCaller.Name(caller.ClientId), lockSummary.StrippedAttributeCount,
                     lockSummary.StrippedEntityCount, lockSummary.AuditedViolationCount);
             }
 

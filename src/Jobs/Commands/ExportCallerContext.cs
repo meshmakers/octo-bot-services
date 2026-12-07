@@ -24,12 +24,27 @@ public static class ExportCallerContext
     public static RtSecurityContext Require(string tenantId, string exportKind, string? subjectId,
         IEnumerable<string>? roleNames)
     {
+        return Require(tenantId, exportKind, subjectId, roleNames, null);
+    }
+
+    /// <summary>
+    ///     Creates the user context of the caller, naming its OAuth client for the engine's log lines, or
+    ///     throws when the request carries no caller identity.
+    /// </summary>
+    /// <param name="tenantId">Tenant of the export (for the message)</param>
+    /// <param name="exportKind">Kind of export (for the message)</param>
+    /// <param name="subjectId">Subject id (user <c>sub</c> or client id) of the requesting caller</param>
+    /// <param name="roleNames">Role names of the requesting caller</param>
+    /// <param name="clientId">The <c>client_id</c> of the caller's token (<c>InitiatedByClientId</c>); grants nothing</param>
+    public static RtSecurityContext Require(string tenantId, string exportKind, string? subjectId,
+        IEnumerable<string>? roleNames, string? clientId)
+    {
         if (string.IsNullOrWhiteSpace(subjectId))
         {
             throw JobFailedException.ExportCallerContextMissing(tenantId, exportKind);
         }
 
-        return RtSecurityContext.ForUser(subjectId, roleNames);
+        return RtSecurityContext.ForUser(subjectId, roleNames).WithClientId(clientId);
     }
 
     /// <summary>
