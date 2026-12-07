@@ -106,7 +106,7 @@ public partial class DumpRepositoryJob(
 
             if (!r.Success)
             {
-                throw JobFailedException.CommandExecutionFailed(r, tenantId, "mongodump");
+                throw JobFailedException.CommandExecutionFailed(r, tenantId, "Dump", "mongodump", logger);
             }
 
             // The archives are copied after mongodump, never before (concept §6): the restored metadata then never

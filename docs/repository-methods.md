@@ -88,7 +88,8 @@ Its failure `Error` starts with `RESTORE_SYSTEM_MODEL_REFUSED` and names model, 
 message as it is, followed by the engine's tenant-notification warnings (`TenantNotificationWarnings`): the engine checks
 once before anything is dropped and once more before the attach, and a refusal of the second check comes after
 `dropExistingTenant` dropped the existing tenant, possibly with a failed tenant-deleted notification. Any other restore
-failure keeps the command details (`CommandExecutionFailed`). The `Restore-1` method
+failure names the step and the tool's own error text only (`CommandExecutionFailed`: the last line of the tool's error
+output, connection strings and paths replaced, never the command line) and logs the full command result. The `Restore-1` method
 reports it as `RESTORE_FAILED` like every failed restore job, so System.Bot needs no new declared error. Tests:
 `RestoreRepositoryJobTests.Run_SystemModelRefusal_*`, `PreSweepDumpRestoreJobTests.RestoreJob_SystemModelRefusal_*`.
 
@@ -101,7 +102,7 @@ reads the warnings (output lines naming ClearCache, plus a fallback for `TenantC
 `Controllers/RestoreOutcome` turns them into `Outcome = SucceededWithWarnings`, `JobDto.Warnings` (one entry per warning; empty for a
 repository restore without, `null` when the result has no restore fields) and `JobDto.Reason` (the warnings joined, for clients that do not read `Warnings`); `RestoreOperationSummary.ClearCacheRequired`
 becomes `RepositoryRestoreResult.ClearCacheRequired` (optional record member, so 3.9.0 is a Minor). A failed restore already
-carries the line in the job error (`JobFailedException.CommandExecutionFailed` embeds `CommandResult.ToString()`); a job that
+carries the line in the job error (`JobFailedException.CommandExecutionFailed` appends the warnings); a job that
 throws after a successful engine restore with warnings rethrows `RestoreRepositoryJob.NotificationWarningsFailure` (message plus
 warnings; cancellation is rethrown unchanged). The dump job never detaches, so it has no such warning. A rollup reconcile
 with `Ok = false` and no failed archive or blocking not-checked rollup becomes one blocking `JobDto.NotCheckedRollups` entry

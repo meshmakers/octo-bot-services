@@ -178,14 +178,78 @@ public class RestoreRepositoryJobTests
         await Assert.That(exception.Message).Contains("run ClearCache for the tenant");
     }
 
-    [Test]
-    public async Task Run_OtherRestoreFailure_KeepsTheCommandDetails()
+    private const string ToolCommand =
+        "mongorestore --uri mongodb://***:***@db-host.internal:27017/?authSource=admin --username system-admin-account " +
+        "--archive=/var/octo/scratch/restore-1.gz --gzip --drop";
+
+    private const string ToolCause = "stream or file does not appear to be a mongodump archive";
+
+    private static CommandResult FailedMongorestore(string error, string output = "") => new()
     {
-        var exception = await Assert.That(async () => await RunWithEngineResultAsync(new CommandResult
-                { Success = false, ExitCode = 1, Error = "mongorestore failed" }))
+        Success = false,
+        ExitCode = 1,
+        Command = ToolCommand,
+        Output = output,
+        Error = error
+    };
+
+    private static readonly string[] Internals =
+        ["--uri", "--username", "--archive", "mongodb://", "***", "db-host.internal", "system-admin-account", "/var/octo"];
+
+    [Test]
+    public async Task Run_MongorestoreFailure_ErrorNamesTheStepAndTheToolErrorText()
+    {
+        var exception = await Assert.That(async () => await RunWithEngineResultAsync(FailedMongorestore(
+                "2026-01-01T10:00:00.000+0000\tpreparing collections to restore from\n" +
+                $"2026-01-01T10:00:00.010+0000\tFailed: {ToolCause}\n")))
             .Throws<JobFailedException>();
 
-        await Assert.That(exception!.Message).Contains("Command 'mongorestore' failed for tenant 'tenant-1'");
+        await Assert.That(exception!.Message).StartsWith("Restore failed in step mongorestore:");
+        await Assert.That(exception.Message).Contains(ToolCause);
+    }
+
+    [Test]
+    [Arguments($"Failed: {ToolCause}")]
+    [Arguments("Failed: /var/octo/scratch/restore-1.gz: unexpected EOF")]
+    [Arguments("Failed: error connecting to mongodb://***:***@db-host.internal:27017/?authSource=admin")]
+    [Arguments(@"Failed to start process 'mongorestore': An error occurred trying to start process 'mongorestore' " +
+               @"with working directory 'C:\var\octo\bin'. The system cannot find the file specified.")]
+    public async Task Run_MongorestoreFailure_ErrorCarriesNoCommandLineConnectionStringPathOrAccount(string toolError)
+    {
+        var exception = await Assert.That(async () => await RunWithEngineResultAsync(FailedMongorestore(toolError)))
+            .Throws<JobFailedException>();
+
+        foreach (var internalDetail in Internals.Append(@"C:\var"))
+        {
+            await Assert.That(exception!.Message).DoesNotContain(internalDetail);
+        }
+    }
+
+    [Test]
+    public async Task Run_MongorestoreFailure_LogsTheFullDetail()
+    {
+        await Assert.That(async () => await RunWithEngineResultAsync(FailedMongorestore($"Failed: {ToolCause}")))
+            .Throws<JobFailedException>();
+
+        var errorLogs = _logger.ReceivedCalls()
+            .Where(c => c.GetMethodInfo().Name == nameof(ILogger.Log) && (LogLevel)c.GetArguments()[0]! == LogLevel.Error)
+            .Select(c => c.GetArguments()[2]!.ToString()!)
+            .ToList();
+        await Assert.That(errorLogs.Any(l => l.Contains(ToolCommand) && l.Contains(ToolCause))).IsTrue();
+    }
+
+    [Test]
+    public async Task Run_MongorestoreFailureAfterAFailedDeleteNotification_KeepsTheClearCacheLine()
+    {
+        const string deleteWarning = "Tenant 'tenant-1' was dropped, but the tenant-deleted notification failed (bus " +
+                                     "down). The services may still hold the tenant's cached state: run ClearCache for " +
+                                     "the tenant.";
+
+        var exception = await Assert.That(async () =>
+                await RunWithEngineResultAsync(FailedMongorestore($"Failed: {ToolCause}", deleteWarning)))
+            .Throws<JobFailedException>();
+
+        await Assert.That(exception!.Message).Contains("run ClearCache for the tenant");
     }
 
     private async Task<RestoreRepositoryResult?> RunWithEngineResultAsync(CommandResult engineResult)

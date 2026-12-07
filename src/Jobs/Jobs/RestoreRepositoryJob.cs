@@ -414,7 +414,7 @@ public partial class RestoreRepositoryJob(
 
         if (!r.Success)
         {
-            throw JobFailedException.RestoreFailed(r, tenantId);
+            throw JobFailedException.RestoreFailed(r, tenantId, logger);
         }
 
         logger.LogInformation("Restored database '{DatabaseName}' for tenant '{TenantId}'", databaseName, tenantId);

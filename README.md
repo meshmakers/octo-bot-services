@@ -430,6 +430,11 @@ tenant-deleted notification after the drop: run ClearCache for the tenant) follo
 | `Restore-1` method | declared error `RESTORE_FAILED` with the job id; the job carries the message |
 | Restore of a pre-sweep dump | the same failed job; the Verify sweep does not run |
 
+Any other failed mongorestore or mongodump run fails the restore or dump job with the step and the tool's own error text
+only, for example `Restore failed in step mongorestore: Failed: <tool error text>`, with connection strings and file
+system paths replaced (`JobFailedException.CommandExecutionFailed`). The command line, its paths and the database
+account never reach `errorMessage`; the full command result is in the bot log as an error.
+
 ### Restore: services that were not told about the tenant
 
 After its commit the engine (`ITenantBackupService.RestoreTenantAsync`) publishes the tenant notifications: tenant-deleted when it
@@ -447,7 +452,7 @@ dropped one. The recovery is a **ClearCache of the tenant**. The engine reports 
 | Bot log | one WARN per warning |
 
 A restore that **fails** after a failed notification names the recovery in the job error (`errorMessage`) as well: when the
-engine result is a failure, the job error embeds the whole engine result, `Output` included; when the engine restore succeeded
+engine result is a failure, the job error is followed by the warnings; when the engine restore succeeded
 and a later step of the job throws (archive restore, the Verify sweep of a pre-sweep dump restore), the job error is the
 exception message followed by the warnings.
 

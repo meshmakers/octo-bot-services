@@ -1,5 +1,7 @@
 
+using System.Text.RegularExpressions;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb.Services;
+using Microsoft.Extensions.Logging;
 
 namespace Meshmakers.Octo.Backend.Jobs;
 
@@ -7,7 +9,7 @@ namespace Meshmakers.Octo.Backend.Jobs;
 ///     Represents an exception when a job fails
 /// </summary>
 [Serializable]
-public class JobFailedException : Exception
+public partial class JobFailedException : Exception
 {
     /// <inheritdoc />
     public JobFailedException()
@@ -59,24 +61,68 @@ public class JobFailedException : Exception
     ///     job with the engine's message as it is (it names model, version and reason, never model content; nothing was
     ///     attached), followed by the engine's tenant-notification warnings: a refusal after the existing tenant was
     ///     dropped can come with a failed tenant-deleted notification, whose recovery (ClearCache) must reach the
-    ///     administrator. Every other failure keeps the command details, the engine output included.
+    ///     administrator. Every other failure is reported as <see cref="CommandExecutionFailed" /> describes, followed by
+    ///     the same warnings.
     /// </summary>
-    internal static Exception RestoreFailed(CommandResult commandResult, string tenantId)
+    internal static Exception RestoreFailed(CommandResult commandResult, string tenantId, ILogger logger)
     {
         if (commandResult.Error.StartsWith(RestoreSystemModelRefusedCode, StringComparison.Ordinal))
         {
-            var warnings = Jobs.TenantNotificationWarnings.From(commandResult, tenantId);
-            return new JobFailedException(warnings.Count == 0
-                ? commandResult.Error
-                : commandResult.Error + Environment.NewLine + string.Join(Environment.NewLine, warnings));
+            return new JobFailedException(WithNotificationWarnings(commandResult.Error, commandResult, tenantId));
         }
 
-        return CommandExecutionFailed(commandResult, tenantId, "mongorestore");
+        return CommandExecutionFailed(commandResult, tenantId, "Restore", "mongorestore", logger);
     }
 
-    internal static Exception CommandExecutionFailed(CommandResult commandResult, string tenantId, string commandName)
+    /// <summary>
+    ///     The job failure of a failed mongodump or mongorestore run: the operation, the failing step and the tool's own
+    ///     error text (the last line of its error output, connection strings and file system paths replaced), followed by
+    ///     the engine's tenant-notification warnings. The command line never reaches the job error: its options name
+    ///     internal paths, the database host and the system account. The full command result is logged as an error.
+    /// </summary>
+    internal static Exception CommandExecutionFailed(CommandResult commandResult, string tenantId, string operation,
+        string step, ILogger logger)
     {
-        return new JobFailedException(
-            $"Command '{commandName}' failed for tenant '{tenantId}' with exit code {commandResult.ExitCode} and this details: {commandResult}");
+        logger.LogError("{Operation} of tenant '{TenantId}' failed in step {Step}: {CommandResult}", operation,
+            tenantId, step, commandResult);
+
+        return new JobFailedException(WithNotificationWarnings(
+            $"{operation} failed in step {step}: {ToolErrorText(commandResult)}", commandResult, tenantId));
     }
+
+    private static string WithNotificationWarnings(string message, CommandResult commandResult, string tenantId)
+    {
+        var warnings = Jobs.TenantNotificationWarnings.From(commandResult, tenantId);
+        return warnings.Count == 0
+            ? message
+            : message + Environment.NewLine + string.Join(Environment.NewLine, warnings);
+    }
+
+    private static string ToolErrorText(CommandResult commandResult)
+    {
+        var lastLine = (commandResult.Error ?? string.Empty)
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .LastOrDefault();
+        if (string.IsNullOrEmpty(lastLine))
+        {
+            return $"exit code {commandResult.ExitCode}";
+        }
+
+        var text = ToolLogTimestamp().Replace(lastLine, string.Empty);
+        text = ConnectionString().Replace(text, "<connection string>");
+        text = QuotedPath().Replace(text, "'<path>'");
+        return UnquotedPath().Replace(text, "<path>");
+    }
+
+    [GeneratedRegex(@"^\d{4}-\d{2}-\d{2}T\S+\s+")]
+    private static partial Regex ToolLogTimestamp();
+
+    [GeneratedRegex(@"mongodb(?:\+srv)?://\S+", RegexOptions.IgnoreCase)]
+    private static partial Regex ConnectionString();
+
+    [GeneratedRegex(@"'(?:[A-Za-z]:[\\/]|\\\\|/)[^']*'")]
+    private static partial Regex QuotedPath();
+
+    [GeneratedRegex(@"(?<![\w<])(?:[A-Za-z]:[\\/]|\\\\|/)[^\s'"":,;]+")]
+    private static partial Regex UnquotedPath();
 }

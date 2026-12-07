@@ -104,6 +104,49 @@ public class DumpRepositoryJobTests
     }
 
     [Test]
+    public async Task Run_FailedMongodump_ErrorNamesTheStepAndTheToolErrorTextOnly()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"dump-test-{Guid.NewGuid():N}");
+        try
+        {
+            var dumpPath = Path.Combine(tempDir, "tenant-1", "dump.tar.gz");
+
+            var tenantContext = Substitute.For<ITenantContext>();
+            _systemContext.IsSystemTenantExistingAsync().Returns(true);
+            _systemContext.FindTenantContextAsync("tenant-1").Returns(tenantContext);
+
+            _backupFileStorage.GenerateDumpFileName("tenant-1").Returns("dump.tar.gz");
+            _backupFileStorage.GetDumpFilePath("tenant-1", "dump.tar.gz").Returns(dumpPath);
+
+            var commandResult = new CommandResult
+            {
+                Success = false,
+                ExitCode = 1,
+                Command = "mongodump --uri mongodb://***:***@db-host.internal:27017/?authSource=admin " +
+                          "--username system-admin-account --archive=/var/octo/dumps/dump.tar.gz --gzip",
+                Error = "2026-01-01T10:00:00.000+0000\tFailed: error writing data for collection: disk full"
+            };
+            _systemContext.BackupTenantAsync("tenant-1", dumpPath,
+                timeout: TimeSpan.FromHours(1)).Returns(commandResult);
+
+            var exception = await Assert.That(async () => await CreateJob().Run("tenant-1", false, null))
+                .Throws<JobFailedException>();
+
+            await Assert.That(exception!.Message).StartsWith("Dump failed in step mongodump:");
+            await Assert.That(exception.Message).Contains("disk full");
+            foreach (var internalDetail in new[]
+                         { "--uri", "--username", "mongodb://", "db-host.internal", "system-admin-account", "/var/octo" })
+            {
+                await Assert.That(exception.Message).DoesNotContain(internalDetail);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true);
+        }
+    }
+
+    [Test]
     public async Task Run_GeneratesFileNameFromService()
     {
         var tempDir = Path.Combine(Path.GetTempPath(), $"dump-test-{Guid.NewGuid():N}");
