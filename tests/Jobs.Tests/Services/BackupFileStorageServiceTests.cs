@@ -118,7 +118,8 @@ public class BackupFileStorageServiceTests
 
         var result = service.GetDumpFilePath("tenant-1", "dump.tar.gz");
 
-        await Assert.That(result).IsEqualTo(Path.Combine(DumpStoragePath, "tenant-1", "dump.tar.gz"));
+        await Assert.That(result).IsEqualTo(
+            Path.Combine(Path.GetFullPath(DumpStoragePath), "tenant-1", "dump.tar.gz"));
     }
 
     [Test]
