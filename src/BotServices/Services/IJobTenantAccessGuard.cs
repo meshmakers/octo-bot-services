@@ -161,9 +161,9 @@ internal sealed class JobTenantAccessGuard(
         }
 
         logger.LogWarning(
-            "Denied: client '{ClientId}' accesses job '{JobId}' of tenant '{JobTenantId}' that belongs to another " +
-            "subject; the artifact of a runtime-data export is bound to the user who requested it (AB#6734)",
-            LoggedClient(user), jobId, jobTenantId);
+            "Denied: {TokenKind} of client '{ClientId}' accesses job '{JobId}' of tenant '{JobTenantId}' that belongs to " +
+            "another subject; the artifact of a runtime-data export is bound to the user who requested it (AB#6734)",
+            isServiceToken ? "service token" : "user token", LoggedClient(user), jobId, jobTenantId);
         return false;
     }
 

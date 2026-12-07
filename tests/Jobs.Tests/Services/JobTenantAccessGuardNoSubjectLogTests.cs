@@ -99,6 +99,8 @@ public class JobTenantAccessGuardNoSubjectLogTests
         await AssertNoSubject(logger, "octo-studio");
         await Assert.That(logger.Lines.Any(l => l.Contains("7700000000000000000000aa", StringComparison.Ordinal)))
             .IsFalse();
+        await Assert.That(logger.Lines.Any(l => l.Contains("user token of client 'octo-studio'",
+            StringComparison.Ordinal))).IsTrue();
     }
 
     [Test]
@@ -135,6 +137,25 @@ public class JobTenantAccessGuardNoSubjectLogTests
             JobTenant, Subject, "job-1")).IsFalse();
 
         await AssertNoSubject(logger, "billing-service");
+        await Assert.That(logger.Lines.Any(l => l.Contains("service token of client 'billing-service'",
+            StringComparison.Ordinal))).IsTrue();
+    }
+
+    [Test]
+    public async Task ClientCredentialsToken_AllowListedCrossTenant_LogsTheSanitizedClient()
+    {
+        var options = new TenantAuthorizationOptions
+        {
+            ServiceTokenEnforcement = ServiceTokenTenantEnforcementMode.Enforce
+        };
+        options.CrossTenantServiceClientIds.Add("billing-service");
+        var (guard, logger) = Create(options);
+
+        await Assert.That(await guard.MayAccessJobAsync(ServiceToken("billing-service", ForeignTenant), JobTenant,
+            "job-1")).IsTrue();
+
+        await AssertNoSubject(logger, "billing-service");
+        await Assert.That(logger.Lines.Any(l => l.Contains("allow-listed", StringComparison.Ordinal))).IsTrue();
     }
 
     [Test]
