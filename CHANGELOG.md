@@ -5,6 +5,8 @@
 - AB#10656 Fix: a failed mongorestore or mongodump run no longer puts the command line, internal paths, the connection
   string or the database account into the job error (`errorMessage`): it names the step and the tool's own error text
   (`Restore failed in step mongorestore: …`), keeps the ClearCache warnings, and the full detail goes to the bot log.
+  The same replacement covers the mongorestore error a `RESTORE_SYSTEM_MODEL_REFUSED` message embeds when the dump's
+  CK models could not be read for the check.
   Docs: README "Restore: refused service-managed CK models", `docs/repository-methods.md`. Tests:
   `RestoreRepositoryJobTests.Run_MongorestoreFailure_*`, `DumpRepositoryJobTests.Run_FailedMongodump_*`.
 - AB#9286 New: the job answer (`JobDto`) of a restore carries `warnings`, one entry per failed tenant notification (each

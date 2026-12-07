@@ -85,7 +85,8 @@ The engine refuses a restore whose dump holds a service-managed CK model (`Syste
 published one, before the attach (repository octo-construction-kit-engine-mongodb, file ck-model-import.md, "Restore check of service-managed models").
 Its failure `Error` starts with `RESTORE_SYSTEM_MODEL_REFUSED` and names model, version and reason, never content.
 `JobFailedException.RestoreFailed` (used by `RestoreRepositoryJob` and `RestorePreSweepDumpJob`) fails the job with that
-message as it is, followed by the engine's tenant-notification warnings (`TenantNotificationWarnings`): the engine checks
+message (connection strings and file system paths replaced: when the dump's CK models could not be read for the check,
+the message embeds the mongorestore error; the full text is then logged as an error), followed by the engine's tenant-notification warnings (`TenantNotificationWarnings`): the engine checks
 once before anything is dropped and once more before the attach, and a refusal of the second check comes after
 `dropExistingTenant` dropped the existing tenant, possibly with a failed tenant-deleted notification. Any other restore
 failure names the step and the tool's own error text only (`CommandExecutionFailed`: the tool's last `Failed:` line,

@@ -58,17 +58,26 @@ public partial class JobFailedException : Exception
 
     /// <summary>
     ///     The job failure of a failed engine restore. A refusal of the restore check of service-managed models fails the
-    ///     job with the engine's message as it is (it names model, version and reason, never model content; nothing was
-    ///     attached), followed by the engine's tenant-notification warnings: a refusal after the existing tenant was
-    ///     dropped can come with a failed tenant-deleted notification, whose recovery (ClearCache) must reach the
-    ///     administrator. Every other failure is reported as <see cref="CommandExecutionFailed" /> describes, followed by
-    ///     the same warnings.
+    ///     job with the engine's message (it names model, version and reason, never model content; nothing was
+    ///     attached), with connection strings and file system paths replaced: when the check could not read the dump, the
+    ///     engine embeds the tool's error output, which can name the archive path. The message is followed by the
+    ///     engine's tenant-notification warnings: a refusal after the existing tenant was dropped can come with a failed
+    ///     tenant-deleted notification, whose recovery (ClearCache) must reach the administrator. A refusal whose text had
+    ///     to be changed is logged in full as an error. Every other failure is reported as
+    ///     <see cref="CommandExecutionFailed" /> describes, followed by the same warnings.
     /// </summary>
     internal static Exception RestoreFailed(CommandResult commandResult, string tenantId, ILogger logger)
     {
         if (commandResult.Error.StartsWith(RestoreSystemModelRefusedCode, StringComparison.Ordinal))
         {
-            return new JobFailedException(WithNotificationWarnings(commandResult.Error, commandResult, tenantId));
+            var refusal = WithoutInternals(commandResult.Error);
+            if (!string.Equals(refusal, commandResult.Error, StringComparison.Ordinal))
+            {
+                logger.LogError("Restore of tenant '{TenantId}' was refused: {CommandResult}", tenantId,
+                    commandResult);
+            }
+
+            return new JobFailedException(WithNotificationWarnings(refusal, commandResult, tenantId));
         }
 
         return CommandExecutionFailed(commandResult, tenantId, "Restore", "mongorestore", logger);
@@ -111,7 +120,12 @@ public partial class JobFailedException : Exception
             return $"exit code {commandResult.ExitCode}";
         }
 
-        var text = ConnectionString().Replace(toolLine, "<connection string>");
+        return WithoutInternals(toolLine);
+    }
+
+    private static string WithoutInternals(string message)
+    {
+        var text = ConnectionString().Replace(message, "<connection string>");
         text = QuotedPath().Replace(text, "${quote}<path>${quote}");
         return UnquotedPath().Replace(text, "<path>");
     }

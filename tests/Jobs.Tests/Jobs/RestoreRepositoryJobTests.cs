@@ -266,6 +266,33 @@ public class RestoreRepositoryJobTests
     }
 
     [Test]
+    public async Task Run_DumpUnreadableForTheModelCheck_ErrorKeepsTheRefusalAndTheCauseAndHidesPathsAndConnection()
+    {
+        const string archivePath = "/var/octo/scratch/restore-1.gz";
+        var unreadableDump = "RESTORE_SYSTEM_MODEL_REFUSED: the restore of tenant 'tenant-1' was refused before the " +
+                             "attach: the CK models of the dump could not be read for the check (" +
+                             MongorestoreStderr($"Failed: octo_tenant_1.CkAttribute: error restoring from archive " +
+                                                $"'{archivePath}': {ToolCause}") +
+                             "error connecting to mongodb://***:***@db-host.internal:27017/?authSource=admin).";
+
+        var exception = await Assert.That(async () => await RunWithEngineResultAsync(FailedMongorestore(unreadableDump)))
+            .Throws<JobFailedException>();
+
+        await Assert.That(exception!.Message).StartsWith("RESTORE_SYSTEM_MODEL_REFUSED:");
+        await Assert.That(exception.Message).Contains(ToolCause);
+        foreach (var internalDetail in Internals)
+        {
+            await Assert.That(exception.Message).DoesNotContain(internalDetail);
+        }
+
+        var errorLogs = _logger.ReceivedCalls()
+            .Where(c => c.GetMethodInfo().Name == nameof(ILogger.Log) && (LogLevel)c.GetArguments()[0]! == LogLevel.Error)
+            .Select(c => c.GetArguments()[2]!.ToString()!)
+            .ToList();
+        await Assert.That(errorLogs.Any(l => l.Contains(archivePath) && l.Contains(ToolCause))).IsTrue();
+    }
+
+    [Test]
     public async Task Run_MongorestoreProcessDoesNotStart_ErrorCarriesNoPath()
     {
         var exception = await Assert.That(async () => await RunWithEngineResultAsync(FailedMongorestore(
