@@ -169,7 +169,7 @@ public partial class DumpRepositoryJob
             $"Done before: {done.Count} archive(s), {doneSlices} slice(s) ({string.Join(", ", done.Keys)}). " +
             "The staging files of the run were deleted.";
         logger.LogError("{Message}", Message(reason));
-        var message = Message(JobFailedException.ToolCause(reason, null) + ".");
+        var message = Message(JobErrorText.ToolCause(reason, null) + ".");
         return inner == null ? new JobFailedException(message) : new JobFailedException(message, inner);
     }
 

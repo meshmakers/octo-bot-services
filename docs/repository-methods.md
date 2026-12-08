@@ -85,8 +85,8 @@ The engine refuses a restore whose dump holds a service-managed CK model (`Syste
 published one, before the attach (repository octo-construction-kit-engine-mongodb, file ck-model-import.md, "Restore check of service-managed models").
 Its failure `Error` starts with `RESTORE_SYSTEM_MODEL_REFUSED` and names model, version and reason, never content.
 `JobFailedException.RestoreFailed` (used by `RestoreRepositoryJob` and `RestorePreSweepDumpJob`) logs that message in full
-as an error and fails the job with `JobFailedException.RefusalCause`, an allow-list rebuild of it: the code and the job's
-tenant id, then the cause of the embedded mongorestore output reduced by `JobFailedException.ToolCause` (dump's CK
+as an error and fails the job with `JobErrorText.RefusalCause`, an allow-list rebuild of it: the code and the job's
+tenant id, then the cause of the embedded mongorestore output reduced by `JobErrorText.ToolCause` (dump's CK
 models could not be read for the check), the fixed host-cannot-check sentence, or per refused model its id
 (`System`/`System.*` with version) and its reason tag of the known set with a fixed text per reason; no other text of
 the engine passes. That is followed by the tenant-notification warnings (`JobFailedException.NotificationWarning`): the engine checks
@@ -97,8 +97,11 @@ failure is `<operation> failed in step <tool>: <cause>` (`CommandExecutionFailed
 staging-restore message), else of the last line of its error output with a letter or digit, with the clause before it
 when that is one plain word, cut before the first word that could name an internal (a word with a path separator,
 `~`, `@`, a quote, `%`, `=`, `:`, `<`, `>` or a dot between letters or digits, the word after `user`, `account`,
-`username`, `login` or `principal`, an account the command names); a dangling connective at the cut is dropped; nothing
-left gives `the tool reported an error, see the service log`, no output the exit code. `NotificationWarning` writes a
+`username`, `login` or `principal`, also with the account glued to it in brackets as in `user(alice)`, an account the
+command names); a dangling connective at the cut is dropped; when the clause before the cause ends with one of those
+account keywords (`authenticate user: alice`) the cause is the account and is dropped; nothing left gives `the tool
+reported an error, see the service log`, no output the exit code. The allow-list lives in `JobErrorText`
+(`src/Jobs/JobErrorText.cs`); `JobFailedException` builds the job failures from it. `NotificationWarning` writes a
 tenant-notification warning as a fixed text per notification (tenant-created, tenant-deleted, other) that ends with
 `run ClearCache for the tenant`. Every other exception of `RestoreRepositoryJob`, `DumpRepositoryJob` and
 `RestorePreSweepDumpJob`, including the `RunForOperation` entry with its `OperationJobGuard` check, becomes
@@ -106,7 +109,14 @@ tenant-notification warning as a fixed text per notification (tenant-created, te
 log`, via `ForJobError`; a `JobFailedException` the job built and a cancellation stay), also as the first part of
 `RestoreRepositoryJob.NotificationWarningsFailure`. A missing or empty uploaded backup file fails the job with the tus
 file id only and logs the path. `DumpRepositoryJob.NativeDumpFailed` puts only `ToolCause` of the storage error into the
-job error and logs the full text. The `Restore-1` method reports it as `RESTORE_FAILED` like every failed restore job, so System.Bot needs no new declared error. Tests:
+job error and logs the full text. The format-2 restore (`RestoreRepositoryJob.Native.cs`) never puts a reason of the
+storage into the job error: a native copy that is not ready is named from its flags only
+(`JobErrorText.ReadinessCause`: no native copy, or the job log filter cannot be confirmed, which also covers a storage
+that could not be asked), insufficient disk headroom from its numbers only (`JobErrorText.HeadroomCause`: refused nodes
+of all nodes, the watermark when it is a plain size or percentage, what a node needs, the room of the fullest; no node
+name), and the staging-area reason and the error of a container that cannot be read by `JobErrorText.ReasonCause`
+(`ToolCause` with `the reason is in the service log` as its fixed text); each logs the full reason as an error. Tests:
+`RestoreRepositoryNativeTests.AbuseCase8_*`, `RestoreRepositoryJobTests.AbuseCase9_*`. The `Restore-1` method reports it as `RESTORE_FAILED` like every failed restore job, so System.Bot needs no new declared error. Tests:
 `RestoreRepositoryJobTests.Run_SystemModelRefusal_*`, `PreSweepDumpRestoreJobTests.RestoreJob_SystemModelRefusal_*`.
 
 ## Restore jobs report failed tenant notifications (System.Bot 3.9.0)

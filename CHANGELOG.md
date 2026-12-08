@@ -20,12 +20,18 @@
   `DumpRepositoryJobTests.AbuseCase5_*`, `PreSweepDumpRestoreJobTests.RestoreJob_MongorestoreFails_*`,
   `PreSweepDumpRestoreJobTests.AbuseCase*`, `DumpRepositoryNativeTests.AbuseCase1_*`,
   `DumpRepositoryJobForOperationTests.AbuseCase5_*`, `JobsForOperationTests.AbuseCase5_*`.
-  A `RESTORE_SYSTEM_MODEL_REFUSED` refusal is rebuilt by an allow-list too (`JobFailedException.RefusalCause`): code,
+  A `RESTORE_SYSTEM_MODEL_REFUSED` refusal is rebuilt by an allow-list too (`JobErrorText.RefusalCause`): code,
   tenant id, each refused `System`/`System.*` model id with its reason tag of the known set and a fixed text per reason,
   or the fixed host-cannot-check sentence; the engine's detail texts stay in the bot log. Tests:
   `RestoreRepositoryJobTests.AbuseCase6_*`, `PreSweepDumpRestoreJobTests.DumpKeyMissingMarker_*`,
   `JobErrorMessageApiTests` (a failed job's status and download return only the job error message, never Hangfire's
   `ExceptionDetails` or inner exceptions).
+  A format-2 restore that cannot load its archive data no longer puts the storage's reason into the job error (it
+  can name a storage node, host or address): readiness and disk headroom are named in fixed words from their flags
+  and numbers, the staging-area reason and a container read error by the allow-list; the full reason is logged as
+  an error. An account after `user`/`account` in the clause the cause drops (`authenticate user: alice`) or glued to
+  the keyword (`user(alice)`) no longer passes. The allow-list moved to `JobErrorText`. Tests:
+  `RestoreRepositoryNativeTests.AbuseCase8_*`, `RestoreRepositoryJobTests.AbuseCase9_*`.
 - AB#10636 Fix (security): the log lines of `JobTenantAccessGuard` (tenant mismatch, parent-tenant grant, initiator-bound
   job of another user, service tokens) name the caller by its client id through the engine's `RtLoggableCaller`
   (sanitized, `none` when missing), never the subject (`sub`). Tests: `JobTenantAccessGuardNoSubjectLogTests`.

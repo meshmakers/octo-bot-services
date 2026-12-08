@@ -542,6 +542,35 @@ public class RestoreRepositoryJobTests
     }
 
     [Test]
+    [Arguments("Failed: error connecting to host: unable to authenticate user: alice")]
+    [Arguments("Failed: error connecting to host: unable to authenticate user: (alice)")]
+    [Arguments("Failed: error connecting to host: unable to authenticate account: alice")]
+    [Arguments("Failed: error connecting to host: authentication failed (user alice)")]
+    [Arguments("Failed: error connecting to host: authentication failed for user(alice)")]
+    public async Task AbuseCase9_AccountAfterAKeywordTheCauseDropsOrGluedToIt_ErrorHidesTheAccount(string failedLine)
+    {
+        var result = FailedMongorestore(StagedRestoreFailure(MongorestoreStderr(failedLine)));
+
+        var exception = await Assert.That(async () => await RunWithEngineResultAsync(result))
+            .Throws<JobFailedException>();
+
+        await Assert.That(exception!.Message).StartsWith("Restore failed in step mongorestore:");
+        await Assert.That(exception.Message).DoesNotContain("alice");
+    }
+
+    [Test]
+    public async Task AbuseCase9_AccountAfterAKeywordInTheDroppedClause_ErrorIsTheFixedText()
+    {
+        var result = FailedMongorestore(StagedRestoreFailure(MongorestoreStderr(
+            "Failed: error connecting to host: unable to authenticate user: alice")));
+
+        var exception = await Assert.That(async () => await RunWithEngineResultAsync(result))
+            .Throws<JobFailedException>();
+
+        await Assert.That(exception!.Message).IsEqualTo($"Restore failed in step mongorestore: {AllowListHint}");
+    }
+
+    [Test]
     [Arguments("Failed: open /var/octo/backups/My Backup.gz: no such file or directory")]
     [Arguments("Failed: open backups/octo/My Backup.gz: no such file or directory")]
     [Arguments("Failed: open ~/octo/backups/My Backup.gz: no such file or directory")]

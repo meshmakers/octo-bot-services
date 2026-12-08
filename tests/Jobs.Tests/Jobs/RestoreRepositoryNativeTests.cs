@@ -598,13 +598,155 @@ public class RestoreRepositoryNativeTests : ArtifactStoreJobTestBase
 
         var error = await Assert.That(async () => await RunAsync()).Throws<JobFailedException>();
 
-        await Assert.That(error!.Message.Contains("30.0 GiB per node")).IsTrue();
-        await Assert.That(error.Message.Contains("node 'data-hot-1' has 8.0 GiB available and room for 2.0 GiB")).IsTrue();
-        await Assert.That(error.Message.Contains("high disk watermark (90%)")).IsTrue();
+        await Assert.That(error!.Message).Contains(
+            "1 of 1 storage node(s) lack room below the high disk watermark (90%): a node needs about 30.0 GiB, " +
+            "the fullest has room for 2.0 GiB.");
         await Assert.That(error.Message.Contains("Nothing was restored")).IsTrue();
+        await Assert.That(error.Message).DoesNotContain("data-hot-1");
+        await Assert.That(_log.Messages.Any(m => m.Contains(reason))).IsTrue();
         await Assert.That(restores.Count).IsEqualTo(0);
         await _systemContext.DidNotReceive().FindTenantContextAsync(Arg.Any<string>());
         await _repository.DidNotReceive().DeleteArchiveAsync(Arg.Any<OctoObjectId>());
+    }
+
+    // --- abuse case 8: storage reasons of the native restore never reach the job error --------------------------------
+
+    private const string StorageCannotBeAsked = "The storage could not be asked whether the native copy can run: ";
+
+    private static readonly string[] StorageInternals =
+        ["storage-0.storage.octo-infra", "4200", "10.42.0.17", "data-hot-1", "/var/octo", "minio.octo-infra"];
+
+    [Test]
+    [Arguments(StorageCannotBeAsked + "Connection refused (storage-0.storage.octo-infra:4200)")]
+    [Arguments(StorageCannotBeAsked + "No route to host 10.42.0.17")]
+    [Arguments(StorageCannotBeAsked + "node data-hot-1 did not answer")]
+    public async Task AbuseCase8_ClusterReadinessNamingAStorageHost_ErrorKeepsTheFixedCauseAndHidesTheHost(string reason)
+    {
+        var restores = CaptureRestores();
+        await StageContainerAsync([NativeEntry(RtIdA, CkArchiveStatus.Activated, ("s1", 10))]);
+        _streamFactory.CheckStagingCopyReadinessAsync(Arg.Any<CancellationToken>())
+            .Returns(new StagingCopyReadiness(true, false, null, reason));
+
+        var error = await Assert.That(async () => await RunAsync()).Throws<JobFailedException>();
+
+        await Assert.That(error!.Message).Contains(
+            "but this installation cannot run the native copy: the storage cannot confirm that its job log filter");
+        await Assert.That(error.Message).Contains("Nothing was restored. The reason is in the service log.");
+        foreach (var internalText in StorageInternals)
+        {
+            await Assert.That(error.Message).DoesNotContain(internalText);
+        }
+
+        await Assert.That(_log.Messages.Any(m => m.Contains(reason))).IsTrue();
+        await Assert.That(restores.Count).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments(StorageCannotBeAsked + "Connection refused (storage-0.storage.octo-infra:4200)")]
+    [Arguments(StorageCannotBeAsked + "No route to host 10.42.0.17")]
+    public async Task AbuseCase8_RepositoryReadinessNamingAStorageHost_ErrorKeepsTheFixedCauseAndHidesTheHost(string reason)
+    {
+        var restores = CaptureRestores();
+        SetupPostRestore((RtIdA, CkArchiveStatus.Activated));
+        await StageContainerAsync([NativeEntry(RtIdA, CkArchiveStatus.Activated, ("s1", 10))]);
+        _repository.CheckStagingCopyReadinessAsync(Arg.Any<CancellationToken>())
+            .Returns(new StagingCopyReadiness(true, false, null, reason));
+
+        var error = await Assert.That(async () => await RunAsync()).Throws<JobFailedException>();
+
+        await Assert.That(error!.Message).Contains(
+            "its archive data (format 2) cannot be loaded: the storage cannot confirm that its job log filter");
+        await Assert.That(error.Message).Contains("The archives were left untouched.");
+        foreach (var internalText in StorageInternals)
+        {
+            await Assert.That(error.Message).DoesNotContain(internalText);
+        }
+
+        await Assert.That(_log.Messages.Any(m => m.Contains(reason))).IsTrue();
+        await Assert.That(restores.Count).IsEqualTo(1);
+        await _repository.DidNotReceive().DeleteArchiveAsync(Arg.Any<OctoObjectId>());
+    }
+
+    [Test]
+    public async Task AbuseCase8_HeadroomCheckThatCouldNotAskTheNodes_ErrorIsTheFixedTextAndHidesTheHost()
+    {
+        var restores = CaptureRestores();
+        await StageContainerAsync([NativeEntry(RtIdA, CkArchiveStatus.Activated, ("s1", 10))]);
+        const string reason = "The disk headroom could not be checked: Connection refused (storage-0.storage.octo-infra:4200)";
+        _streamFactory.CheckStagingDiskHeadroomAsync(Arg.Any<long>(), Arg.Any<CancellationToken>())
+            .Returns(new StagingDiskHeadroom(false, 10, 120, [], reason));
+
+        var error = await Assert.That(async () => await RunAsync()).Throws<JobFailedException>();
+
+        await Assert.That(error!.Message).Contains(
+            "does not fit on the storage nodes: the storage nodes could not be asked for their free space.");
+        foreach (var internalText in StorageInternals)
+        {
+            await Assert.That(error.Message).DoesNotContain(internalText);
+        }
+
+        await Assert.That(_log.Messages.Any(m => m.Contains(reason))).IsTrue();
+        await Assert.That(restores.Count).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task AbuseCase8_HeadroomWithAWatermarkThatIsNoPlainSize_ErrorLeavesTheWatermarkOut()
+    {
+        CaptureRestores();
+        await StageContainerAsync([NativeEntry(RtIdA, CkArchiveStatus.Activated, ("s1", 10))]);
+        _streamFactory.CheckStagingDiskHeadroomAsync(Arg.Any<long>(), Arg.Any<CancellationToken>())
+            .Returns(new StagingDiskHeadroom(false, 1L << 30, 12L << 30,
+                [
+                    new NodeDiskHeadroom("data-hot-1", 6L << 30, 4L << 30, 1L << 30, "storage-0.storage.octo-infra:4200"),
+                    new NodeDiskHeadroom("data-hot-2", 6L << 30, 100L << 30, 90L << 30, "90%")
+                ], "node 'data-hot-1' is short of space"));
+
+        var error = await Assert.That(async () => await RunAsync()).Throws<JobFailedException>();
+
+        await Assert.That(error!.Message).Contains(
+            "1 of 2 storage node(s) lack room below the high disk watermark: a node needs about 6.0 GiB, the fullest " +
+            "has room for 1.0 GiB.");
+        foreach (var internalText in StorageInternals)
+        {
+            await Assert.That(error.Message).DoesNotContain(internalText);
+        }
+    }
+
+    [Test]
+    public async Task AbuseCase8_StagingAreaReasonNamingAPathAndAHost_ErrorKeepsTheCauseAndHidesThem()
+    {
+        var restores = CaptureRestores();
+        _factory.IsSupported.Returns(false);
+        const string reason = "The FileSystem artifact store cannot be reached by the storage nodes at " +
+                              "/var/octo/artifacts (minio.octo-infra:9000)";
+        _factory.UnsupportedReason.Returns(reason);
+        await StageContainerAsync([NativeEntry(RtIdA, CkArchiveStatus.Activated, ("s1", 10))]);
+
+        var error = await Assert.That(async () => await RunAsync()).Throws<JobFailedException>();
+
+        await Assert.That(error!.Message).Contains(
+            "needs a staging area, but The FileSystem artifact store cannot be reached by the storage nodes. " +
+            "Nothing was restored.");
+        foreach (var internalText in StorageInternals)
+        {
+            await Assert.That(error.Message).DoesNotContain(internalText);
+        }
+
+        await Assert.That(_log.Messages.Any(m => m.Contains(reason))).IsTrue();
+        await Assert.That(restores.Count).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments("Cannot read the entry of /var/octo/scratch/restore-1.octobak: the archive is damaged.",
+        "the archive is damaged")]
+    [Arguments("Header of storage-0.storage.octo-infra:4200/backup is invalid", "Header")]
+    [Arguments("/var/octo/scratch/restore-1.octobak", JobErrorText.ReasonInLogText)]
+    public async Task AbuseCase8_ContainerReadErrorNamingAPathOrHost_ReasonCauseKeepsOnlyTheSafePart(string message,
+        string expected)
+    {
+        var cause = JobErrorText.ReasonCause(message);
+
+        await Assert.That(cause).IsEqualTo(expected);
     }
 
     [Test]

@@ -365,8 +365,8 @@ restore and passes the schema match: disable, drop the table, create it fresh (p
 loaded by CrateDB `COPY FROM`, counted against the manifest; a slice counts as loaded when the loaded rows equal its count and
 none was rejected), restore the backed-up status. One archive's failure (including a row count that does not match) is reported
 and the loop goes on; before anything is restored the job asks the stream data factory (cluster level, no tenant context) whether the native copy is ready, and again the repository before the first archive table is touched
-(`CheckStagingCopyReadinessAsync`); a missing job log filter or a missing native copy fails the restore there, naming the
-reason, and nothing is restored when the factory answers not ready (the repository check after the Mongo restore is a second line of defence). Should the filter disappear
+(`CheckStagingCopyReadinessAsync`); a missing job log filter or a missing native copy fails the restore there, naming
+which of the two it is (the storage's own reason is in the bot log), and nothing is restored when the factory answers not ready (the repository check after the Mongo restore is a second line of defence). Should the filter disappear
 while the loop runs, the loop stops after that archive and the rest are reported as not attempted. The run's staging files are deleted at the end. The
 job result lists per archive the outcome, rows and seconds, and `backupFormatVersion`. The restore works under the same or another
 tenant id (the files hold no tenant id). It fails **before the Mongo restore** with a message that names the missing piece when
@@ -439,8 +439,10 @@ Any other failed mongorestore or mongodump run fails the restore or dump job wit
 <tool>: <cause>` (`JobFailedException.CommandExecutionFailed`). The cause is taken from the tool's error text by an
 allow-list, never by masking: only the last clause (after the last `: `) of the tool's last `Failed:` line, with the
 clause before it when that is one plain word, cut before the first word that could name an internal (a path or file
-name, a URI, a host or host:port, a quoted text, an assignment, the word after `user`, `account` or `login`, the account
-the command names). Examples: `Restore failed in step mongorestore: gzip: invalid header`, `Restore failed in step
+name, a URI, a host or host:port, a quoted text, an assignment, the word after `user`, `username`, `account`, `login`
+or `principal` (also `user(<name>)`), the account the command names); when the clause before the cause ends with one
+of those keywords, the cause is dropped. Without a `Failed:` line the last line of the error output with a letter or
+digit is used. Examples: `Restore failed in step mongorestore: gzip: invalid header`, `Restore failed in step
 mongorestore: no such host` (a server selection error that named the database host and port), `Restore failed in step
 mongorestore: no such file or directory`. When nothing is left the cause is `the tool reported an error, see the
 service log`. A tenant-notification warning is appended as a fixed text that names the tenant, which notification
@@ -449,7 +451,11 @@ restore, dump or pre-sweep restore job, also one raised before the job starts it
 `Restore-1` and `Dump-1` methods), fails it with `<Restore|Dump> failed: internal error, see the service log`; the
 job errors the jobs build themselves (a missing or empty uploaded backup file by its tus file id, a staged upload that
 disappeared, `DumpKeyMissing`) stay as they are. A failed native dump of archive data names the archive and only the
-allow-listed cause of the storage error. The command line, paths, hosts and accounts never reach
+allow-listed cause of the storage error. A format-2 restore whose archive data cannot be loaded says why in fixed
+words: the native copy is missing or its job log filter cannot be confirmed, the storage nodes lack room (how many of
+how many, the watermark, what a node needs and the room of the fullest, no node names), the staging area cannot be
+used, or the container cannot be read (the allow-listed cause, else `the reason is in the service log`). The command
+line, paths, hosts and accounts never reach
 `errorMessage`; the full command result or exception is in the bot log as an error.
 
 ### Restore: services that were not told about the tenant
