@@ -59,7 +59,7 @@ public partial class JobFailedException : Exception
     /// <summary>
     ///     The job failure of a failed engine restore. A refusal of the restore check of service-managed models fails the
     ///     job with the engine's message (it names model, version and reason, never model content; nothing was
-    ///     attached), with connection strings and file system paths replaced: when the check could not read the dump, the
+    ///     attached), with internals replaced (<see cref="WithoutInternals" />): when the check could not read the dump, the
     ///     engine embeds the tool's error output, which can name the archive path. The message is followed by the
     ///     engine's tenant-notification warnings: a refusal after the existing tenant was dropped can come with a failed
     ///     tenant-deleted notification, whose recovery (ClearCache) must reach the administrator. A refusal whose text had
@@ -70,14 +70,16 @@ public partial class JobFailedException : Exception
     {
         if (commandResult.Error.StartsWith(RestoreSystemModelRefusedCode, StringComparison.Ordinal))
         {
-            var refusal = WithoutInternals(commandResult.Error);
-            if (!string.Equals(refusal, commandResult.Error, StringComparison.Ordinal))
+            var message = WithNotificationWarnings(WithoutInternals(commandResult.Error, commandResult), commandResult,
+                tenantId);
+            if (!string.Equals(message, WithNotificationWarnings(commandResult.Error, commandResult, tenantId, false),
+                    StringComparison.Ordinal))
             {
                 logger.LogError("Restore of tenant '{TenantId}' was refused: {CommandResult}", tenantId,
                     commandResult);
             }
 
-            return new JobFailedException(WithNotificationWarnings(refusal, commandResult, tenantId));
+            return new JobFailedException(message);
         }
 
         return CommandExecutionFailed(commandResult, tenantId, "Restore", "mongorestore", logger);
@@ -86,7 +88,7 @@ public partial class JobFailedException : Exception
     /// <summary>
     ///     The job failure of a failed mongodump or mongorestore run: the operation, the failing step and the tool's own
     ///     error text (its last <c>Failed:</c> line, also inside the engine's staging-restore message, else the last line of
-    ///     its error output that is not only punctuation; connection strings and file system paths replaced), followed by
+    ///     its error output that is not only punctuation; internals replaced as <see cref="WithoutInternals" /> says), followed by
     ///     the engine's tenant-notification warnings. The command line never reaches the job error: its options name
     ///     internal paths, the database host and the system account. The full command result is logged as an error.
     /// </summary>
@@ -100,12 +102,14 @@ public partial class JobFailedException : Exception
             $"{operation} failed in step {step}: {ToolErrorText(commandResult)}", commandResult, tenantId));
     }
 
-    private static string WithNotificationWarnings(string message, CommandResult commandResult, string tenantId)
+    private static string WithNotificationWarnings(string message, CommandResult commandResult, string tenantId,
+        bool withoutInternals = true)
     {
         var warnings = Jobs.TenantNotificationWarnings.From(commandResult, tenantId);
         return warnings.Count == 0
             ? message
-            : message + Environment.NewLine + string.Join(Environment.NewLine, warnings);
+            : message + Environment.NewLine + string.Join(Environment.NewLine,
+                withoutInternals ? warnings.Select(w => WithoutInternals(w, commandResult)) : warnings);
     }
 
     private static string ToolErrorText(CommandResult commandResult)
@@ -120,14 +124,39 @@ public partial class JobFailedException : Exception
             return $"exit code {commandResult.ExitCode}";
         }
 
-        return WithoutInternals(toolLine);
+        return WithoutInternals(toolLine, commandResult);
     }
 
-    private static string WithoutInternals(string message)
+    /// <summary>
+    ///     <paramref name="message" /> without internals: connection strings and other URIs, file system paths (also
+    ///     unquoted ones whose folder names contain spaces) and the accounts the command of
+    ///     <paramref name="commandResult" /> names (<c>--username</c>, the user of a URI).
+    /// </summary>
+    internal static string WithoutInternals(string message, CommandResult? commandResult)
     {
         var text = ConnectionString().Replace(message, "<connection string>");
+        text = OtherUri().Replace(text, "<uri>");
         text = QuotedPath().Replace(text, "${quote}<path>${quote}");
-        return UnquotedPath().Replace(text, "<path>");
+        text = UnquotedPath().Replace(text, "<path>");
+        foreach (var account in AccountNames(commandResult?.Command))
+        {
+            text = Regex.Replace(text, $@"(?<![\w.@-]){Regex.Escape(account)}(?![\w.@-])", "<account>");
+        }
+
+        return text;
+    }
+
+    private static IEnumerable<string> AccountNames(string? command)
+    {
+        if (string.IsNullOrEmpty(command))
+        {
+            return [];
+        }
+
+        return CommandUserOption().Matches(command).Select(m => m.Groups["user"].Value)
+            .Concat(UriUser().Matches(command).Select(m => m.Groups["user"].Value))
+            .Where(user => user.Any(char.IsLetterOrDigit))
+            .Distinct(StringComparer.Ordinal);
     }
 
     [GeneratedRegex(@"(?<!\w)Failed: .*$")]
@@ -142,6 +171,15 @@ public partial class JobFailedException : Exception
     [GeneratedRegex(@"(?<quote>['""`])(?:[A-Za-z]:[\\/]|\\\\|/)(?:(?!\k<quote>).)*\k<quote>")]
     private static partial Regex QuotedPath();
 
-    [GeneratedRegex(@"(?<![\w<])(?:[A-Za-z]:[\\/]|\\\\|/)[^\s'""`:,;]+")]
+    [GeneratedRegex(@"(?<![\w<])(?:[A-Za-z]:[\\/]|\\\\|/)[^\s'""`:,;]+(?: +[^\s'""`:,;]*[\\/][^\s'""`:,;]*)*")]
     private static partial Regex UnquotedPath();
+
+    [GeneratedRegex(@"\b[A-Za-z][A-Za-z0-9+.\-]*://\S+")]
+    private static partial Regex OtherUri();
+
+    [GeneratedRegex(@"--username[= ]['""]?(?<user>[^\s'""]+)")]
+    private static partial Regex CommandUserOption();
+
+    [GeneratedRegex(@"://(?<user>[^:@/\s]+)(?::[^@\s]*)?@")]
+    private static partial Regex UriUser();
 }

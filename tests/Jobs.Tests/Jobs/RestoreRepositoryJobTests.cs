@@ -333,6 +333,146 @@ public class RestoreRepositoryJobTests
         await Assert.That(exception!.Message).Contains("run ClearCache for the tenant");
     }
 
+    [Test]
+    [Arguments(@"Failed: octo_tenant_1.rtEntities: error restoring from archive C:\Users\Jane Doe\App Data\Local\Temp\octo-bot\scratch\3949.restore: error demultiplexing archive",
+        "error demultiplexing archive")]
+    [Arguments("Failed: open /var/octo/Jane Doe/backup set/restore-1.gz: no such file or directory",
+        "no such file or directory")]
+    public async Task Run_MongorestoreFailureOnAnUnquotedPathWithASpace_ErrorHidesEveryPartOfThePath(string failedLine,
+        string cause)
+    {
+        var exception = await Assert.That(async () => await RunWithEngineResultAsync(FailedMongorestore(
+                StagedRestoreFailure(MongorestoreStderr(failedLine)))))
+            .Throws<JobFailedException>();
+
+        await Assert.That(exception!.Message).Contains(cause);
+        foreach (var pathPart in new[] { "Jane", "Doe", "App Data", "Data", "octo-bot", "backup set", "set/", "restore-1.gz", "3949.restore" })
+        {
+            await Assert.That(exception.Message).DoesNotContain(pathPart);
+        }
+    }
+
+    [Test]
+    public async Task Run_MongorestoreFailureWithANotificationWarningNamingAUriAndAPath_ErrorKeepsClearCacheAndHidesThem()
+    {
+        const string deleteWarning = "Tenant 'tenant-1' was dropped, but the tenant-deleted notification failed " +
+                                     "(amqp://bus-user:bus-pass@rabbit.internal:5672/octo unreachable, see " +
+                                     "/var/octo/logs/bus.log). The services may still hold the tenant's cached state: " +
+                                     "run ClearCache for the tenant.";
+
+        var exception = await Assert.That(async () =>
+                await RunWithEngineResultAsync(FailedMongorestore(
+                    StagedRestoreFailure(MongorestoreStderr($"Failed: {ToolCause}")), deleteWarning)))
+            .Throws<JobFailedException>();
+
+        await Assert.That(exception!.Message).Contains("run ClearCache for the tenant");
+        foreach (var internalDetail in new[] { "amqp://", "bus-user", "bus-pass", "rabbit.internal", "/var/octo" })
+        {
+            await Assert.That(exception.Message).DoesNotContain(internalDetail);
+        }
+    }
+
+    [Test]
+    [Arguments("Failed: error fetching https://svc-user:svc-pass@files.internal/dumps/restore-1.gz: 401 Unauthorized")]
+    [Arguments("Failed: error notifying amqp://svc-user:svc-pass@files.internal:5672/octo: connection refused")]
+    public async Task Run_MongorestoreFailureNamingANonMongoUriWithCredentials_ErrorHidesTheUri(string failedLine)
+    {
+        var exception = await Assert.That(async () => await RunWithEngineResultAsync(FailedMongorestore(
+                StagedRestoreFailure(MongorestoreStderr(failedLine)))))
+            .Throws<JobFailedException>();
+
+        await Assert.That(exception!.Message).StartsWith("Restore failed in step mongorestore:");
+        foreach (var internalDetail in new[] { "svc-user", "svc-pass", "files.internal", "://" })
+        {
+            await Assert.That(exception.Message).DoesNotContain(internalDetail);
+        }
+    }
+
+    [Test]
+    [Arguments("--username system-admin-account")]
+    [Arguments("--username=system-admin-account")]
+    [Arguments("--uri=mongodb://system-admin-account:***@db-host.internal:27017/")]
+    public async Task Run_MongorestoreFailureWhoseToolErrorNamesTheAccount_ErrorHidesTheAccount(string accountOption)
+    {
+        var result = FailedMongorestore(StagedRestoreFailure(MongorestoreStderr(
+            "Failed: error connecting to db server: server returned error on SASL authentication step: " +
+            "Authentication failed for user system-admin-account on admin")));
+        result.Command = $"mongorestore {accountOption} --archive=/var/octo/scratch/restore-1.gz";
+
+        var exception = await Assert.That(async () => await RunWithEngineResultAsync(result))
+            .Throws<JobFailedException>();
+
+        await Assert.That(exception!.Message).Contains("Authentication failed");
+        await Assert.That(exception.Message).DoesNotContain("system-admin-account");
+    }
+
+    [Test]
+    [Arguments("error connecting to mongodb://***:***@db-host.internal:27017/?authSource=admin: dial tcp: i/o timeout")]
+    [Arguments("could not open /var/octo/scratch/restore-1.gz for reading; permission denied")]
+    public async Task Run_MongorestoreFailureWithoutAFailedLine_ErrorCarriesNoPathOrConnectionString(string lastLine)
+    {
+        var exception = await Assert.That(async () => await RunWithEngineResultAsync(FailedMongorestore(
+                "2026-01-01T10:00:00.000+0000\tpreparing collections to restore from\n" +
+                $"2026-01-01T10:00:00.010+0000\t{lastLine}\n")))
+            .Throws<JobFailedException>();
+
+        await Assert.That(exception!.Message).StartsWith("Restore failed in step mongorestore:");
+        foreach (var internalDetail in Internals)
+        {
+            await Assert.That(exception.Message).DoesNotContain(internalDetail);
+        }
+    }
+
+    [Test]
+    public async Task Run_BackupFileNotFound_ErrorSaysSoWithoutThePathAndTheLogKeepsIt()
+    {
+        const string missingPath = "/var/octo/tus-uploads/tenant-1/abc123";
+        _systemContext.IsSystemTenantExistingAsync().Returns(true);
+        _backupFileStorage.GetTusUploadFilePath("tenant-1", "abc123").Returns(missingPath);
+
+        var exception = await Assert.That(async () =>
+                await CreateJob().Run("tenant-1", "db-1", "abc123", null, false, null, null))
+            .Throws<JobFailedException>();
+
+        await Assert.That(exception!.Message).Contains("Backup file not found");
+        await Assert.That(exception.Message).Contains("abc123");
+        foreach (var pathPart in new[] { "/var/octo", "tus-uploads", "tenant-1/" })
+        {
+            await Assert.That(exception.Message).DoesNotContain(pathPart);
+        }
+
+        await Assert.That(ErrorLogs().Any(l => l.Contains(missingPath))).IsTrue();
+    }
+
+    [Test]
+    public async Task Run_BackupFileEmpty_ErrorSaysSoWithoutThePathAndTheLogKeepsIt()
+    {
+        var emptyFile = Path.GetTempFileName();
+        try
+        {
+            _systemContext.IsSystemTenantExistingAsync().Returns(true);
+            _backupFileStorage.GetTusUploadFilePath("tenant-1", "abc123").Returns(emptyFile);
+
+            var exception = await Assert.That(async () =>
+                    await CreateJob().Run("tenant-1", "db-1", "abc123", null, false, null, null))
+                .Throws<JobFailedException>();
+
+            await Assert.That(exception!.Message).Contains("empty (0 bytes)");
+            await Assert.That(exception.Message).DoesNotContain(emptyFile);
+            await Assert.That(exception.Message).DoesNotContain(Path.GetFileName(emptyFile));
+            await Assert.That(ErrorLogs().Any(l => l.Contains(emptyFile))).IsTrue();
+        }
+        finally
+        {
+            if (File.Exists(emptyFile)) File.Delete(emptyFile);
+        }
+    }
+
+    private List<string> ErrorLogs() => _logger.ReceivedCalls()
+        .Where(c => c.GetMethodInfo().Name == nameof(ILogger.Log) && (LogLevel)c.GetArguments()[0]! == LogLevel.Error)
+        .Select(c => c.GetArguments()[2]!.ToString()!)
+        .ToList();
+
     private async Task<RestoreRepositoryResult?> RunWithEngineResultAsync(CommandResult engineResult)
     {
         var tempFile = Path.GetTempFileName();

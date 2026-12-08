@@ -139,6 +139,14 @@ public class DumpRepositoryJobTests
             {
                 await Assert.That(exception.Message).DoesNotContain(internalDetail);
             }
+
+            var errorLogs = _logger.ReceivedCalls()
+                .Where(c => c.GetMethodInfo().Name == nameof(ILogger.Log) &&
+                            (LogLevel)c.GetArguments()[0]! == LogLevel.Error)
+                .Select(c => c.GetArguments()[2]!.ToString()!)
+                .ToList();
+            await Assert.That(errorLogs.Any(l => l.Contains(commandResult.Command) && l.Contains("disk full")))
+                .IsTrue();
         }
         finally
         {

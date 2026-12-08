@@ -421,8 +421,8 @@ A refusal fails the restore job with the engine's message (`JobFailedException.R
 `unknown_version`, `higher_major`, `unknown_model`, `inconsistent_rows`, `multiple_versions`, `below_floor`,
 `target_not_published`, `catalog_unavailable`, `system_tenant_unavailable`, `model_unreadable`, `upgrade_failed`), never
 model content. Two refusals name no model: when the dump's CK models could not be read for the check (the message carries
-the mongorestore error, with connection strings and file system paths replaced; the full text is in the bot log as an
-error), and when the host cannot run the check. A tenant-notification warning of the engine (a failed
+the mongorestore error, with internals replaced as below; the full text is in the bot log as an error), and when the
+host cannot run the check. A tenant-notification warning of the engine (a failed
 tenant-deleted notification after the drop: run ClearCache for the tenant) follows the message in the job error.
 
 | Where | What the administrator sees |
@@ -432,9 +432,12 @@ tenant-deleted notification after the drop: run ClearCache for the tenant) follo
 | Restore of a pre-sweep dump | the same failed job; the Verify sweep does not run |
 
 Any other failed mongorestore or mongodump run fails the restore or dump job with the step and the tool's own error text
-only, for example `Restore failed in step mongorestore: Failed: <tool error text>`, with connection strings and file
-system paths replaced (`JobFailedException.CommandExecutionFailed`). The command line, its paths and the database
-account never reach `errorMessage`; the full command result is in the bot log as an error.
+only, for example `Restore failed in step mongorestore: Failed: <tool error text>` (`JobFailedException.CommandExecutionFailed`).
+Internals in that text and in the appended tenant-notification warnings are replaced: connection strings and other URIs
+(`<connection string>`, `<uri>`), file system paths, also unquoted ones with spaces in a folder name (`<path>`), and the
+database account the command names (`<account>`). The command line, its paths and the database account never reach
+`errorMessage`; the full command result is in the bot log as an error. A restore whose uploaded backup file is missing or
+empty says so with the tus file id only (`Backup file not found for tus file ID '<id>'.`); the bot log names the path.
 
 ### Restore: services that were not told about the tenant
 

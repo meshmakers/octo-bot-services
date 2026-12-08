@@ -6,9 +6,12 @@
   string or the database account into the job error (`errorMessage`): it names the step and the tool's own error text
   (`Restore failed in step mongorestore: …`), keeps the ClearCache warnings, and the full detail goes to the bot log.
   The same replacement covers the mongorestore error a `RESTORE_SYSTEM_MODEL_REFUSED` message embeds when the dump's
-  CK models could not be read for the check.
+  CK models could not be read for the check. The replacement also covers URIs of any scheme, unquoted paths with spaces
+  in a folder name, the account the command names and the appended tenant-notification warnings; a missing or empty
+  uploaded backup file is reported with its tus file id instead of its path.
   Docs: README "Restore: refused service-managed CK models", `docs/repository-methods.md`. Tests:
-  `RestoreRepositoryJobTests.Run_MongorestoreFailure_*`, `DumpRepositoryJobTests.Run_FailedMongodump_*`.
+  `RestoreRepositoryJobTests.Run_MongorestoreFailure*`, `RestoreRepositoryJobTests.Run_BackupFile*`,
+  `DumpRepositoryJobTests.Run_FailedMongodump_*`, `PreSweepDumpRestoreJobTests.RestoreJob_MongorestoreFails_*`.
 - AB#10636 Fix (security): the log lines of `JobTenantAccessGuard` (tenant mismatch, parent-tenant grant, initiator-bound
   job of another user, service tokens) name the caller by its client id through the engine's `RtLoggableCaller`
   (sanitized, `none` when missing), never the subject (`sub`). Tests: `JobTenantAccessGuardNoSubjectLogTests`.

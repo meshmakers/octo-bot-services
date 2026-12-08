@@ -85,14 +85,17 @@ The engine refuses a restore whose dump holds a service-managed CK model (`Syste
 published one, before the attach (repository octo-construction-kit-engine-mongodb, file ck-model-import.md, "Restore check of service-managed models").
 Its failure `Error` starts with `RESTORE_SYSTEM_MODEL_REFUSED` and names model, version and reason, never content.
 `JobFailedException.RestoreFailed` (used by `RestoreRepositoryJob` and `RestorePreSweepDumpJob`) fails the job with that
-message (connection strings and file system paths replaced: when the dump's CK models could not be read for the check,
+message (internals replaced by `JobFailedException.WithoutInternals`: when the dump's CK models could not be read for the check,
 the message embeds the mongorestore error; the full text is then logged as an error), followed by the engine's tenant-notification warnings (`TenantNotificationWarnings`): the engine checks
 once before anything is dropped and once more before the attach, and a refusal of the second check comes after
 `dropExistingTenant` dropped the existing tenant, possibly with a failed tenant-deleted notification. Any other restore
 failure names the step and the tool's own error text only (`CommandExecutionFailed`: the tool's last `Failed:` line,
 also inside the engine's staging-restore message, else the last line of its error output that is not only punctuation;
-connection strings and paths replaced, quoted paths with spaces included; never the command line) and logs the full
-command result. The `Restore-1` method reports it as `RESTORE_FAILED` like every failed restore job, so System.Bot needs no new declared error. Tests:
+never the command line) and logs the full command result. `WithoutInternals` replaces connection strings and other
+URIs, file system paths (quoted ones, and unquoted ones whose next words continue the path with a separator) and the
+accounts the command names (`--username`, the user of a URI); the appended tenant-notification warnings get the same
+replacement, also in `RestoreRepositoryJob.NotificationWarningsFailure`. A missing or empty uploaded backup file fails the
+job with the tus file id only and logs the path. The `Restore-1` method reports it as `RESTORE_FAILED` like every failed restore job, so System.Bot needs no new declared error. Tests:
 `RestoreRepositoryJobTests.Run_SystemModelRefusal_*`, `PreSweepDumpRestoreJobTests.RestoreJob_SystemModelRefusal_*`.
 
 ## Restore jobs report failed tenant notifications (System.Bot 3.9.0)

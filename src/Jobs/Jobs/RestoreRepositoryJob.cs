@@ -171,8 +171,9 @@ public partial class RestoreRepositoryJob(
             }
             else if (!File.Exists(filePath))
             {
-                throw new JobFailedException(
-                    $"Backup file not found at '{filePath}' for tus file ID '{cacheKey}'.");
+                logger.LogError("Backup file of tenant '{TenantId}' for tus file ID '{TusFileId}' not found at '{FilePath}'",
+                    tenantId, cacheKey, filePath);
+                throw new JobFailedException($"Backup file not found for tus file ID '{cacheKey}'.");
             }
             else if (artifactStorage != null)
             {
@@ -192,8 +193,10 @@ public partial class RestoreRepositoryJob(
             var fileInfo = new FileInfo(filePath);
             if (fileInfo.Length == 0)
             {
+                logger.LogError("Backup file of tenant '{TenantId}' for tus file ID '{TusFileId}' at '{FilePath}' is empty",
+                    tenantId, cacheKey, filePath);
                 throw new JobFailedException(
-                    $"Backup file at '{filePath}' for tus file ID '{cacheKey}' is empty (0 bytes). The upload may not have completed successfully.");
+                    $"Backup file for tus file ID '{cacheKey}' is empty (0 bytes). The upload may not have completed successfully.");
             }
 
             if (staged == null)
@@ -928,7 +931,8 @@ public partial class RestoreRepositoryJob(
     ///     message of <paramref name="cause" /> followed by the warnings, which name the recovery (run ClearCache).
     /// </summary>
     internal static JobFailedException NotificationWarningsFailure(Exception cause, IEnumerable<string> warnings) =>
-        new($"{cause.Message} {string.Join(" ", warnings)}", cause);
+        new($"{cause.Message} {string.Join(" ", warnings.Select(w => JobFailedException.WithoutInternals(w, null)))}",
+            cause);
 
     /// <summary>
     ///     Progress of the archive restore: 50 % after the database, up to 85 % before the last archive. Parameters are the
