@@ -64,9 +64,18 @@ public partial class DumpRepositoryJob(
 
         // At most once (AB#8445, OD-5 of AB#6927): a requeued job and a job whose operation was ended are refused
         // (OperationJobGuard, shared with restore and archive data since AB#8447).
-        var sink = await OperationJobGuard.EnterAsync(performContext, OperationJobParameterNames.Dump, operationGate,
-            tenantId, operationId, "dump", logger, ct);
-        return await RunCoreAsync(tenantId, includeArchiveData, sink, ct);
+        try
+        {
+            var sink = await OperationJobGuard.EnterAsync(performContext, OperationJobParameterNames.Dump,
+                operationGate, tenantId, operationId, "dump", logger, ct);
+            return await RunCoreAsync(tenantId, includeArchiveData, sink, ct);
+        }
+        catch (Exception e) when (e is not JobFailedException and not OperationCanceledException)
+        {
+            logger.LogError(e, "Dump operation '{OperationId}' of tenant '{TenantId}' failed", operationId,
+                tenantId);
+            throw JobFailedException.InternalError("Dump");
+        }
     }
 
     private async Task<string?> RunCoreAsync(string tenantId, bool includeArchiveData, IDumpProgressSink progress,

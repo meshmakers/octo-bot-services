@@ -442,9 +442,11 @@ mongorestore: no such host` (a server selection error that named the database ho
 mongorestore: no such file or directory`. When nothing is left the cause is `the tool reported an error, see the
 service log`. A tenant-notification warning is appended as a fixed text that names the tenant, which notification
 failed and `run ClearCache for the tenant`, never the engine's text (it embeds the bus error). Every other exception of a
-restore, dump or pre-sweep restore job fails it with `<Restore|Dump> failed: internal error, see the service log`; the
+restore, dump or pre-sweep restore job, also one raised before the job starts its work (the operation check of the
+`Restore-1` and `Dump-1` methods), fails it with `<Restore|Dump> failed: internal error, see the service log`; the
 job errors the jobs build themselves (a missing or empty uploaded backup file by its tus file id, a staged upload that
-disappeared, `DumpKeyMissing`) stay as they are. The command line, paths, hosts and accounts never reach
+disappeared, `DumpKeyMissing`) stay as they are. A failed native dump of archive data names the archive and only the
+allow-listed cause of the storage error. The command line, paths, hosts and accounts never reach
 `errorMessage`; the full command result or exception is in the bot log as an error.
 
 ### Restore: services that were not told about the tenant

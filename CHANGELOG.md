@@ -12,12 +12,14 @@
   (`Restore failed in step mongorestore: <cause>`, the last clause of the tool's `Failed:` line cut before any word that
   could name a path, URI, host, port or account, else `the tool reported an error, see the service log`), the
   tenant-notification warnings are appended as fixed texts, and any other exception of a dump, restore or pre-sweep
-  restore job fails it with `<Restore|Dump> failed: internal error, see the service log`.
+  restore job (also at the `Restore-1`/`Dump-1` operation check) fails it with `<Restore|Dump> failed: internal error,
+  see the service log`; a failed native archive dump names only the allow-listed cause of the storage error.
   Docs: README "Restore: refused service-managed CK models", `docs/repository-methods.md`. Tests:
   `RestoreRepositoryJobTests.Run_MongorestoreFailure*`, `RestoreRepositoryJobTests.Run_BackupFile*`,
   `RestoreRepositoryJobTests.AbuseCase*`, `DumpRepositoryJobTests.Run_FailedMongodump_*`,
   `DumpRepositoryJobTests.AbuseCase5_*`, `PreSweepDumpRestoreJobTests.RestoreJob_MongorestoreFails_*`,
-  `PreSweepDumpRestoreJobTests.AbuseCase*`.
+  `PreSweepDumpRestoreJobTests.AbuseCase*`, `DumpRepositoryNativeTests.AbuseCase1_*`,
+  `DumpRepositoryJobForOperationTests.AbuseCase5_*`, `JobsForOperationTests.AbuseCase5_*`.
 - AB#10636 Fix (security): the log lines of `JobTenantAccessGuard` (tenant mismatch, parent-tenant grant, initiator-bound
   job of another user, service tokens) name the caller by its client id through the engine's `RtLoggableCaller`
   (sanitized, `none` when missing), never the subject (`sub`). Tests: `JobTenantAccessGuardNoSubjectLogTests`.

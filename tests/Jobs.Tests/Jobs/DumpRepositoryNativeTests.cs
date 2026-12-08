@@ -374,6 +374,23 @@ public class DumpRepositoryNativeTests : ArtifactStoreJobTestBase
     }
 
     [Test]
+    public async Task AbuseCase1_NativeDumpErrorNamingTheStorageNode_ErrorKeepsTheCauseAndHidesHostAndPort()
+    {
+        SetupArchives(Snapshot(RawRtId, "raw"));
+        _repository.DumpArchiveToStagingAsync(Arg.Any<OctoObjectId>(), Arg.Any<ArchiveCopyStagingLocation>(),
+                Arg.Any<ArchiveCopyOptions?>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new InvalidOperationException(
+                "Connection refused (db-node-7.example:4200): the store is unreachable"));
+
+        var error = await Assert.That(async () => await CreateJob().Run(Tenant, true, null)).Throws<JobFailedException>();
+
+        await Assert.That(error!.Message).Contains("failed: the store is unreachable.");
+        await Assert.That(error.Message).DoesNotContain("db-node-7");
+        await Assert.That(error.Message).DoesNotContain("4200");
+        await Assert.That(error.Message).DoesNotContain("Connection refused");
+    }
+
+    [Test]
     public async Task Run_WhenCancelledInTheMiddle_DeletesTheStagingFiles_AndLeavesNoDump()
     {
         SetupArchives(Snapshot(RawRtId, "raw"), Snapshot(RollupRtId, "rollup"));

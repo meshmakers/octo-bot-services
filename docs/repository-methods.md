@@ -99,10 +99,12 @@ when that is one plain word, cut before the first word that could name an intern
 left gives `the tool reported an error, see the service log`, no output the exit code. `NotificationWarning` writes a
 tenant-notification warning as a fixed text per notification (tenant-created, tenant-deleted, other) that ends with
 `run ClearCache for the tenant`. Every other exception of `RestoreRepositoryJob`, `DumpRepositoryJob` and
-`RestorePreSweepDumpJob` becomes `JobFailedException.InternalError` (`<operation> failed: internal error, see the service
+`RestorePreSweepDumpJob`, including the `RunForOperation` entry with its `OperationJobGuard` check, becomes
+`JobFailedException.InternalError` (`<operation> failed: internal error, see the service
 log`, via `ForJobError`; a `JobFailedException` the job built and a cancellation stay), also as the first part of
 `RestoreRepositoryJob.NotificationWarningsFailure`. A missing or empty uploaded backup file fails the job with the tus
-file id only and logs the path. The `Restore-1` method reports it as `RESTORE_FAILED` like every failed restore job, so System.Bot needs no new declared error. Tests:
+file id only and logs the path. `DumpRepositoryJob.NativeDumpFailed` puts only `ToolCause` of the storage error into the
+job error and logs the full text. The `Restore-1` method reports it as `RESTORE_FAILED` like every failed restore job, so System.Bot needs no new declared error. Tests:
 `RestoreRepositoryJobTests.Run_SystemModelRefusal_*`, `PreSweepDumpRestoreJobTests.RestoreJob_SystemModelRefusal_*`.
 
 ## Restore jobs report failed tenant notifications (System.Bot 3.9.0)

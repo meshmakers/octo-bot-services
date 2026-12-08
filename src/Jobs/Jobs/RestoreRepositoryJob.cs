@@ -96,16 +96,25 @@ public partial class RestoreRepositoryJob(
         IBotCancellationToken? cancellationToken)
     {
         var ct = cancellationToken?.ShutdownToken ?? CancellationToken.None;
-        _progress = await OperationJobGuard.EnterAsync(performContext, OperationJobParameterNames.Generic,
-            operationGate, tenantId, operationId, "restore", logger, ct);
-        var result = await RunCoreAsync(tenantId, databaseName, tusFileId, oldDatabaseName, restoreArchiveData,
-            false, performContext, ct);
-        if (result != null)
+        try
         {
-            OperationJobGuard.WriteResult(performContext, RestoreOperationSummary.From(result).ToJson(), logger);
-        }
+            _progress = await OperationJobGuard.EnterAsync(performContext, OperationJobParameterNames.Generic,
+                operationGate, tenantId, operationId, "restore", logger, ct);
+            var result = await RunCoreAsync(tenantId, databaseName, tusFileId, oldDatabaseName, restoreArchiveData,
+                false, performContext, ct);
+            if (result != null)
+            {
+                OperationJobGuard.WriteResult(performContext, RestoreOperationSummary.From(result).ToJson(), logger);
+            }
 
-        return result;
+            return result;
+        }
+        catch (Exception e) when (e is not JobFailedException and not OperationCanceledException)
+        {
+            logger.LogError(e, "Restore operation '{OperationId}' of tenant '{TenantId}' failed", operationId,
+                tenantId);
+            throw JobFailedException.InternalError("Restore");
+        }
     }
 
     private async Task<RestoreRepositoryResult?> RunCoreAsync(string tenantId, string databaseName, string cacheKey,
