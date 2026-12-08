@@ -66,6 +66,13 @@ Hangfire `IExportModelJob`) run with the data permissions of the user who reques
   passes it to `RtImportCallerContext.UserInitiated(subject, kind)`, where CK types with a `writeAccess` block (engine) admit or
   refuse the import (message 144). The overloads without the kind stay for jobs enqueued before (Hangfire resolves the stored signature)
   and run with `Unknown`. Tests: `Jobs.Tests/Jobs/ImportModelJobRtTests`, `Jobs.Tests/Consumers/ModelCommandsConsumerImportCallerTests`.
+- ImportRt client id: the consumer enqueues `ImportRtAsync(..., initiatedByRoleNames, initiatedByClientId, ...)` with
+  `ImportRtCommandRequest.InitiatedByClientId` (set by asset-repo from the token's `client_id`); the job passes it to
+  `RtImportCallerContext.WithClientId`, and the engine's write-guard lines (and the job's blueprint-lock summary line)
+  name the caller by it, never by the subject. It grants nothing. A message or job without it (an older producer, a job
+  enqueued before) names the client `none`; the older overloads stay and end in the new one with null. A rollback of
+  bot-services strands queued imports that use the new signature (they fail without retry); run them again. The export
+  jobs' "Preparing output file" lines name the client too. Tests: `Jobs.Tests/Jobs/ImportRtClientIdTests`.
 - Zip uploads (ImportCk, the CK batch import, ImportRt): the job imports one entry of the zip. The first `.json` entry wins
   and is imported as JSON; without one, the first `.yaml` or `.yml` entry is imported as YAML (extensions in any case). A
   zip with neither fails with `JobFailedException` naming the accepted extensions.
