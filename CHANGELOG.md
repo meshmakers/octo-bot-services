@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- AB#10636 Fix (security): the log lines of `JobTenantAccessGuard` (tenant mismatch, parent-tenant grant, initiator-bound
+  job of another user, service tokens) name the caller by its client id through the engine's `RtLoggableCaller`
+  (sanitized, `none` when missing), never the subject (`sub`). Tests: `JobTenantAccessGuardNoSubjectLogTests`.
 - **AB#10592** (security) — the RT import names the caller's client: the consumer enqueues
   `ImportRtCommandRequest.InitiatedByClientId` with a new `IImportModelJob.ImportRtAsync` overload (the older overloads
   stay for queued jobs and name the client `none`), the job hands it to the engine (`RtImportCallerContext.ClientId`),
