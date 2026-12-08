@@ -144,7 +144,13 @@ public partial class DumpRepositoryJob(
         catch (Exception e)
         {
             logger.LogError(e, "Error while dumping repository database for tenant '{TenantId}'", tenantId);
-            throw;
+            var failure = JobFailedException.ForJobError(e, "Dump");
+            if (ReferenceEquals(failure, e))
+            {
+                throw;
+            }
+
+            throw failure;
         }
     }
 

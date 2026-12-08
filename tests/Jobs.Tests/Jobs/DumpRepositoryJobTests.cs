@@ -4,7 +4,6 @@ using Meshmakers.Octo.Runtime.Contracts.MongoDb;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb.Services;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
-using RepositoryUpdate;
 
 namespace Meshmakers.Octo.Backend.Jobs.Tests.Jobs;
 
@@ -31,14 +30,14 @@ public class DumpRepositoryJobTests
     }
 
     [Test]
-    public async Task Run_TenantContextNotFound_ThrowsRepositoryUpdateException()
+    public async Task Run_TenantContextNotFound_FailsWithAnInternalError()
     {
         _systemContext.IsSystemTenantExistingAsync().Returns(true);
         _systemContext.FindTenantContextAsync("tenant-1").Returns((ITenantContext)null!);
         var job = CreateJob();
 
         await Assert.That(async () => await job.Run("tenant-1", false, null))
-            .Throws<RepositoryUpdateException>();
+            .Throws<JobFailedException>().WithMessage("Dump failed: internal error, see the service log");
     }
 
     [Test]
@@ -147,6 +146,36 @@ public class DumpRepositoryJobTests
                 .ToList();
             await Assert.That(errorLogs.Any(l => l.Contains(commandResult.Command) && l.Contains("disk full")))
                 .IsTrue();
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true);
+        }
+    }
+
+    [Test]
+    public async Task AbuseCase5_UnexpectedExceptionNamingAPath_ErrorIsTheInternalErrorAndTheLogKeepsIt()
+    {
+        const string dumpDirectory = "/var/octo/dumps/tenant-1";
+        var tempDir = Path.Combine(Path.GetTempPath(), $"dump-test-{Guid.NewGuid():N}");
+        try
+        {
+            var dumpPath = Path.Combine(tempDir, "tenant-1", "dump.tar.gz");
+            _systemContext.IsSystemTenantExistingAsync().Returns(true);
+            _systemContext.FindTenantContextAsync("tenant-1").Returns(Substitute.For<ITenantContext>());
+            _backupFileStorage.GenerateDumpFileName("tenant-1").Returns("dump.tar.gz");
+            _backupFileStorage.GetDumpFilePath("tenant-1", "dump.tar.gz").Returns(dumpPath);
+            _systemContext.BackupTenantAsync("tenant-1", dumpPath, timeout: TimeSpan.FromHours(1))
+                .Returns<CommandResult>(_ =>
+                    throw new UnauthorizedAccessException($"Access to the path '{dumpDirectory}' is denied."));
+
+            var exception = await Assert.That(async () => await CreateJob().Run("tenant-1", false, null))
+                .Throws<JobFailedException>();
+
+            await Assert.That(exception!.Message).IsEqualTo("Dump failed: internal error, see the service log");
+            await Assert.That(_logger.ReceivedCalls().Any(c =>
+                c.GetMethodInfo().Name == nameof(ILogger.Log) && (LogLevel)c.GetArguments()[0]! == LogLevel.Error &&
+                c.GetArguments()[3] is UnauthorizedAccessException e && e.Message.Contains(dumpDirectory))).IsTrue();
         }
         finally
         {

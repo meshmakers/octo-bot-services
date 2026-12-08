@@ -8,10 +8,16 @@
   The same replacement covers the mongorestore error a `RESTORE_SYSTEM_MODEL_REFUSED` message embeds when the dump's
   CK models could not be read for the check. The replacement also covers URIs of any scheme, unquoted paths with spaces
   in a folder name, the account the command names and the appended tenant-notification warnings; a missing or empty
-  uploaded backup file is reported with its tus file id instead of its path.
+  uploaded backup file is reported with its tus file id instead of its path. The cause is chosen by an allow-list
+  (`Restore failed in step mongorestore: <cause>`, the last clause of the tool's `Failed:` line cut before any word that
+  could name a path, URI, host, port or account, else `the tool reported an error, see the service log`), the
+  tenant-notification warnings are appended as fixed texts, and any other exception of a dump, restore or pre-sweep
+  restore job fails it with `<Restore|Dump> failed: internal error, see the service log`.
   Docs: README "Restore: refused service-managed CK models", `docs/repository-methods.md`. Tests:
   `RestoreRepositoryJobTests.Run_MongorestoreFailure*`, `RestoreRepositoryJobTests.Run_BackupFile*`,
-  `DumpRepositoryJobTests.Run_FailedMongodump_*`, `PreSweepDumpRestoreJobTests.RestoreJob_MongorestoreFails_*`.
+  `RestoreRepositoryJobTests.AbuseCase*`, `DumpRepositoryJobTests.Run_FailedMongodump_*`,
+  `DumpRepositoryJobTests.AbuseCase5_*`, `PreSweepDumpRestoreJobTests.RestoreJob_MongorestoreFails_*`,
+  `PreSweepDumpRestoreJobTests.AbuseCase*`.
 - AB#10636 Fix (security): the log lines of `JobTenantAccessGuard` (tenant mismatch, parent-tenant grant, initiator-bound
   job of another user, service tokens) name the caller by its client id through the engine's `RtLoggableCaller`
   (sanitized, `none` when missing), never the subject (`sub`). Tests: `JobTenantAccessGuardNoSubjectLogTests`.

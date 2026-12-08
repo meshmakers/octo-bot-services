@@ -111,8 +111,55 @@ public class PreSweepDumpRestoreJobTests : ArtifactStoreJobTestBase
         var failure = await Assert.That(async () => await CreateRestoreJob().Run(Tenant, "run-v", null, null, null))
             .Throws<JobFailedException>();
 
-        await Assert.That(failure!.Message).Contains("verify failed (test)");
+        await Assert.That(failure!.Message).StartsWith("Restore failed: internal error, see the service log");
+        await Assert.That(failure.Message).DoesNotContain("verify failed (test)");
         await Assert.That(failure.Message).Contains("run ClearCache for the tenant");
+    }
+
+    [Test]
+    public async Task AbuseCase2_NotificationWarningNamingTheBusAccountAfterAFailedVerify_ErrorHidesTheAccount()
+    {
+        await CreateRealCoordinator().SweepTenantAsync(Tenant, SecretSweepMode.Encrypt, SecretSweepTrigger.Manual,
+            new SecretSweepRunInfo("run-a"), CancellationToken.None);
+        CaptureRestores(() => new CommandResult
+        {
+            Success = true, TenantCreatedNotificationFailed = true,
+            Output = "Tenant 'tenant-1' was restored and attached to database 'tenant1db', but the tenant-created " +
+                     "notification failed (ACCESS_REFUSED - Login was refused using authentication mechanism PLAIN " +
+                     "for octo-bus-account). The services have not set the tenant up: run ClearCache for the tenant."
+        });
+        _coordinator.SweepTenantAsync(Tenant, SecretSweepMode.Verify, Arg.Any<SecretSweepTrigger>(),
+                Arg.Any<SecretSweepRunInfo?>(), Arg.Any<CancellationToken>())
+            .Returns<SecretSweepReport>(_ => throw new InvalidOperationException("verify failed (test)"));
+
+        var failure = await Assert.That(async () => await CreateRestoreJob().Run(Tenant, "run-a", null, null, null))
+            .Throws<JobFailedException>();
+
+        await Assert.That(failure!.Message).Contains("tenant-created notification failed");
+        await Assert.That(failure.Message).Contains("run ClearCache for the tenant");
+        foreach (var internalDetail in new[] { "octo-bus-account", "ACCESS_REFUSED", "PLAIN", "tenant1db" })
+        {
+            await Assert.That(failure.Message).DoesNotContain(internalDetail);
+        }
+    }
+
+    [Test]
+    public async Task AbuseCase5_ArtifactStoreErrorNamingAPath_ErrorIsTheInternalError()
+    {
+        await CreateRealCoordinator().SweepTenantAsync(Tenant, SecretSweepMode.Encrypt, SecretSweepTrigger.Manual,
+            new SecretSweepRunInfo("run-io"), CancellationToken.None);
+        var storage = Substitute.For<IBotArtifactStorage>();
+        storage.CreateScratchFilePath(Arg.Any<string>()).Returns(Path.Combine(_env.ScratchDirectory, "x.restore"));
+        storage.TryWritePlainToFileAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<CancellationToken>())
+            .Returns<bool>(_ => throw new IOException(
+                "Could not find a part of the path '/var/octo/artifacts/presweep/tenant-1/dump.octoenc'."));
+
+        var failure = await Assert.That(async () =>
+                await CreateRestoreJob(storage).Run(Tenant, "run-io", null, null, null))
+            .Throws<JobFailedException>();
+
+        await Assert.That(failure!.Message).IsEqualTo("Restore failed: internal error, see the service log");
     }
 
     [Test]

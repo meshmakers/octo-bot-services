@@ -423,6 +423,155 @@ public class RestoreRepositoryJobTests
         }
     }
 
+    private const string ServerSelectionError =
+        "Failed: error connecting to host: could not connect to server: server selection error: server selection " +
+        "timeout, current topology: { Type: Single, Servers: [{ Addr: db-host.internal:27017, Type: Unknown, Last " +
+        "error: dial tcp: lookup db-host.internal: no such host }, ] }";
+
+    private const string AllowListHint = "the tool reported an error, see the service log";
+
+    [Test]
+    [Arguments(ServerSelectionError, "no such host")]
+    [Arguments("Failed: error connecting to host: could not connect to server: server selection error: server " +
+               "selection timeout, current topology: { Type: Single, Servers: [{ Addr: 10.42.7.15:27017, Type: " +
+               "Unknown, Last error: dial tcp 10.42.7.15:27017: connect: connection refused }, ] }", "connection refused")]
+    public async Task AbuseCase1_ServerSelectionErrorNamingTheDatabaseHost_ErrorKeepsTheCauseAndHidesHostAndPort(
+        string failedLine, string cause)
+    {
+        var exception = await Assert.That(async () => await RunWithEngineResultAsync(FailedMongorestore(
+                StagedRestoreFailure(MongorestoreStderr(failedLine)))))
+            .Throws<JobFailedException>();
+
+        await Assert.That(exception!.Message).StartsWith("Restore failed in step mongorestore:");
+        await Assert.That(exception.Message).Contains(cause);
+        foreach (var internalDetail in new[] { "db-host", "internal", "27017", "10.42.7.15", "Addr", "topology" })
+        {
+            await Assert.That(exception.Message).DoesNotContain(internalDetail);
+        }
+    }
+
+    [Test]
+    public async Task AbuseCase1_RefusalWithAServerSelectionError_ErrorKeepsTheCodeAndTheCauseAndHidesHostAndPort()
+    {
+        var unreadableDump = "RESTORE_SYSTEM_MODEL_REFUSED: the restore of tenant 'tenant-1' was refused before the " +
+                             "attach: the CK models of the dump could not be read for the check (" +
+                             MongorestoreStderr(ServerSelectionError) + ").";
+
+        var exception = await Assert.That(async () => await RunWithEngineResultAsync(FailedMongorestore(unreadableDump)))
+            .Throws<JobFailedException>();
+
+        await Assert.That(exception!.Message).StartsWith("RESTORE_SYSTEM_MODEL_REFUSED:");
+        await Assert.That(exception.Message).Contains("no such host");
+        foreach (var internalDetail in new[] { "db-host", "internal", "27017", "Addr", "topology" })
+        {
+            await Assert.That(exception.Message).DoesNotContain(internalDetail);
+        }
+    }
+
+    [Test]
+    [Arguments("Failed: error connecting to host: could not connect to server: connection() error occurred during " +
+               "connection handshake: auth error: sasl conversation error: unable to authenticate using mechanism " +
+               "\"SCRAM-SHA-256\": (AuthenticationFailed) Authentication failed for user octo-system-admin",
+        "Authentication failed")]
+    [Arguments("Failed: error connecting to host: (UserNotFound) Could not find user \"octo-system-admin\" for db " +
+               "\"admin\"", "Could not find user")]
+    public async Task AbuseCase2_ToolErrorNamesAnAccountTheCommandDoesNotShow_ErrorHidesTheAccount(string failedLine,
+        string cause)
+    {
+        var result = FailedMongorestore(StagedRestoreFailure(MongorestoreStderr(failedLine)));
+        result.Command = "mongorestore --uri mongodb://***:***@db-host.internal:27017/ " +
+                         "--archive=/var/octo/scratch/restore-1.gz --gzip --drop";
+
+        var exception = await Assert.That(async () => await RunWithEngineResultAsync(result))
+            .Throws<JobFailedException>();
+
+        await Assert.That(exception!.Message).StartsWith("Restore failed in step mongorestore:");
+        await Assert.That(exception.Message).Contains(cause);
+        await Assert.That(exception.Message).DoesNotContain("octo-system-admin");
+    }
+
+    [Test]
+    [Arguments("Failed: open /var/octo/backups/My Backup.gz: no such file or directory")]
+    [Arguments("Failed: open backups/octo/My Backup.gz: no such file or directory")]
+    [Arguments("Failed: open ~/octo/backups/My Backup.gz: no such file or directory")]
+    [Arguments(@"Failed: open octo\backups\My Backup.gz: no such file or directory")]
+    public async Task AbuseCase3_UnquotedPathWhoseLastSegmentHasASpace_ErrorHidesEveryPartOfThePath(string failedLine)
+    {
+        var exception = await Assert.That(async () => await RunWithEngineResultAsync(FailedMongorestore(
+                StagedRestoreFailure(MongorestoreStderr(failedLine)))))
+            .Throws<JobFailedException>();
+
+        await Assert.That(exception!.Message).StartsWith("Restore failed in step mongorestore:");
+        await Assert.That(exception.Message).Contains("no such file or directory");
+        foreach (var pathPart in new[] { "octo", "backups", "My", "Backup", ".gz", "~" })
+        {
+            await Assert.That(exception.Message).DoesNotContain(pathPart);
+        }
+    }
+
+    [Test]
+    public async Task AbuseCase3_ToolErrorThatIsOnlyAPath_ErrorFallsBackToTheFixedText()
+    {
+        var exception = await Assert.That(async () => await RunWithEngineResultAsync(FailedMongorestore(
+                StagedRestoreFailure(MongorestoreStderr("Failed: /var/octo/backups/restore-1.gz")))))
+            .Throws<JobFailedException>();
+
+        await Assert.That(exception!.Message).IsEqualTo($"Restore failed in step mongorestore: {AllowListHint}");
+    }
+
+    [Test]
+    public async Task AbuseCase4_RefusalCarryingTheWholeMultiLineToolOutput_ErrorKeepsTheCodeAndOnlyTheCause()
+    {
+        var unreadableDump = "RESTORE_SYSTEM_MODEL_REFUSED: the restore of tenant 'tenant-1' was refused before the " +
+                             "attach: the CK models of the dump could not be read for the check (" +
+                             "2026-01-01T10:00:00.000+0000\tpreparing collections to restore from\n" +
+                             "2026-01-01T10:00:00.005+0000\treading metadata for octo_tenant_1.CkModel from archive " +
+                             "on stdin\n" +
+                             "2026-01-01T10:00:00.010+0000\trestoring octo_tenant_1.CkModel from archive\n" +
+                             $"2026-01-01T10:00:00.020+0000\tFailed: octo_tenant_1.CkModel: error restoring: {ToolCause}\n" +
+                             "2026-01-01T10:00:00.030+0000\t0 document(s) restored successfully. 0 document(s) failed " +
+                             "to restore.\n).";
+
+        var exception = await Assert.That(async () => await RunWithEngineResultAsync(FailedMongorestore(unreadableDump)))
+            .Throws<JobFailedException>();
+
+        await Assert.That(exception!.Message).IsEqualTo(
+            "RESTORE_SYSTEM_MODEL_REFUSED: the restore of tenant 'tenant-1' was refused before the attach: the CK " +
+            $"models of the dump could not be read for the check ({ToolCause}).");
+    }
+
+    [Test]
+    public async Task AbuseCase5_UnexpectedExceptionNamingAPath_ErrorIsTheInternalErrorAndTheLogKeepsIt()
+    {
+        const string scratchPath = "/var/octo/scratch/restore-1.gz";
+        var tempFile = Path.GetTempFileName();
+        try
+        {
+            await File.WriteAllTextAsync(tempFile, "backup content");
+            _systemContext.IsSystemTenantExistingAsync().Returns(true);
+            _backupFileStorage.GetTusUploadFilePath("tenant-1", "abc123").Returns(tempFile);
+            _systemContext.RestoreTenantAsync(
+                    Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                    Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<bool>(),
+                    Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>(), Arg.Any<bool>())
+                .Returns<CommandResult>(_ => throw new IOException(
+                    $"The process cannot access the file '{scratchPath}' because it is being used by another process."));
+
+            var exception = await Assert.That(async () =>
+                    await CreateJob().Run("tenant-1", "db-1", "abc123", null, false, null, null))
+                .Throws<JobFailedException>();
+
+            await Assert.That(exception!.Message).IsEqualTo("Restore failed: internal error, see the service log");
+            await Assert.That(_logger.ReceivedCalls().Any(c =>
+                c.GetMethodInfo().Name == nameof(ILogger.Log) && (LogLevel)c.GetArguments()[0]! == LogLevel.Error &&
+                c.GetArguments()[3] is IOException io && io.Message.Contains(scratchPath))).IsTrue();
+        }
+        finally
+        {
+            if (File.Exists(tempFile)) File.Delete(tempFile);
+        }
+    }
+
     [Test]
     public async Task Run_BackupFileNotFound_ErrorSaysSoWithoutThePathAndTheLogKeepsIt()
     {

@@ -24,6 +24,21 @@ public class RestorePreSweepDumpJob(
     public async Task<PreSweepDumpRestoreResult?> Run(string tenantId, string runId, string? triggeredBy,
         PerformContext? performContext, IBotCancellationToken? cancellationToken)
     {
+        try
+        {
+            return await RunCoreAsync(tenantId, runId, triggeredBy, performContext, cancellationToken);
+        }
+        catch (Exception e) when (e is not JobFailedException and not OperationCanceledException)
+        {
+            logger.LogError(e, "Restore of the pre-sweep dump of run '{RunId}' of tenant '{TenantId}' failed", runId,
+                tenantId);
+            throw JobFailedException.InternalError("Restore");
+        }
+    }
+
+    private async Task<PreSweepDumpRestoreResult?> RunCoreAsync(string tenantId, string runId, string? triggeredBy,
+        PerformContext? performContext, IBotCancellationToken? cancellationToken)
+    {
         ArgumentException.ThrowIfNullOrWhiteSpace(tenantId);
         ArgumentException.ThrowIfNullOrWhiteSpace(runId);
         var ct = cancellationToken?.ShutdownToken ?? CancellationToken.None;
@@ -136,7 +151,7 @@ public class RestorePreSweepDumpJob(
         catch (Exception e) when (notificationWarnings.Count > 0 && e is not OperationCanceledException)
         {
             // The dump is restored; the job error still names the recovery of the failed tenant notification.
-            throw RestoreRepositoryJob.NotificationWarningsFailure(e, notificationWarnings);
+            throw RestoreRepositoryJob.NotificationWarningsFailure(e, notificationWarnings, tenantId);
         }
         var legacy = verify.RemainingLegacyValues;
         if (legacy > 0)

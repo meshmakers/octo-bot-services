@@ -555,7 +555,8 @@ public class RestoreRepositoryNativeTests : ArtifactStoreJobTestBase
         bytes[^3] ^= 0x01; // the last chunk, i.e. the central directory of the container
         await File.WriteAllBytesAsync(path, bytes);
 
-        await Assert.That(async () => await RunAsync()).Throws<InvalidSecretFileException>();
+        await Assert.That(async () => await RunAsync()).Throws<JobFailedException>()
+            .WithMessage("Restore failed: internal error, see the service log");
 
         await Assert.That(restores.Count).IsEqualTo(0);
         await _repository.DidNotReceive().DeleteArchiveAsync(Arg.Any<OctoObjectId>());

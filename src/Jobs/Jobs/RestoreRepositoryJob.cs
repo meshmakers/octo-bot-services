@@ -256,10 +256,16 @@ public partial class RestoreRepositoryJob(
             {
                 // The database is restored but a step after it failed (archives, secret sweep): the job error still
                 // names the recovery of the failed tenant notification.
-                throw NotificationWarningsFailure(e, _notificationWarnings);
+                throw NotificationWarningsFailure(e, _notificationWarnings, tenantId);
             }
 
-            throw;
+            var failure = JobFailedException.ForJobError(e, "Restore");
+            if (ReferenceEquals(failure, e))
+            {
+                throw;
+            }
+
+            throw failure;
         }
         finally
         {
@@ -928,11 +934,13 @@ public partial class RestoreRepositoryJob(
 
     /// <summary>
     ///     The failure of a restore that threw after the database was restored and a tenant notification failed: the
-    ///     message of <paramref name="cause" /> followed by the warnings, which name the recovery (run ClearCache).
+    ///     job error of <paramref name="cause" /> (<see cref="JobFailedException.ForJobError" />) followed by the warnings
+    ///     as <see cref="JobFailedException.NotificationWarning" /> writes them, which name the recovery (run ClearCache).
     /// </summary>
-    internal static JobFailedException NotificationWarningsFailure(Exception cause, IEnumerable<string> warnings) =>
-        new($"{cause.Message} {string.Join(" ", warnings.Select(w => JobFailedException.WithoutInternals(w, null)))}",
-            cause);
+    internal static JobFailedException NotificationWarningsFailure(Exception cause, IEnumerable<string> warnings,
+        string tenantId) =>
+        new($"{JobFailedException.ForJobError(cause, "Restore").Message} " +
+            string.Join(" ", warnings.Select(w => JobFailedException.NotificationWarning(w, tenantId))), cause);
 
     /// <summary>
     ///     Progress of the archive restore: 50 % after the database, up to 85 % before the last archive. Parameters are the

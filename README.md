@@ -420,10 +420,11 @@ A refusal fails the restore job with the engine's message (`JobFailedException.R
 `RESTORE_SYSTEM_MODEL_REFUSED` and names each refused model, its version and the reason (`content_differs`,
 `unknown_version`, `higher_major`, `unknown_model`, `inconsistent_rows`, `multiple_versions`, `below_floor`,
 `target_not_published`, `catalog_unavailable`, `system_tenant_unavailable`, `model_unreadable`, `upgrade_failed`), never
-model content. Two refusals name no model: when the dump's CK models could not be read for the check (the message carries
-the mongorestore error, with internals replaced as below; the full text is in the bot log as an error), and when the
-host cannot run the check. A tenant-notification warning of the engine (a failed
-tenant-deleted notification after the drop: run ClearCache for the tenant) follows the message in the job error.
+model content. Two refusals name no model: when the dump's CK models could not be read for the check (the message ends
+with the cause of the mongorestore error, reduced as below, for example `... could not be read for the check (gzip:
+invalid header).`; the full text is in the bot log as an error), and when the host cannot run the check. A
+tenant-notification warning of the engine (a failed tenant-deleted notification after the drop: run ClearCache for the
+tenant) follows the message in the job error.
 
 | Where | What the administrator sees |
 | --- | --- |
@@ -431,13 +432,20 @@ tenant-deleted notification after the drop: run ClearCache for the tenant) follo
 | `Restore-1` method | declared error `RESTORE_FAILED` with the job id; the job carries the message |
 | Restore of a pre-sweep dump | the same failed job; the Verify sweep does not run |
 
-Any other failed mongorestore or mongodump run fails the restore or dump job with the step and the tool's own error text
-only, for example `Restore failed in step mongorestore: Failed: <tool error text>` (`JobFailedException.CommandExecutionFailed`).
-Internals in that text and in the appended tenant-notification warnings are replaced: connection strings and other URIs
-(`<connection string>`, `<uri>`), file system paths, also unquoted ones with spaces in a folder name (`<path>`), and the
-database account the command names (`<account>`). The command line, its paths and the database account never reach
-`errorMessage`; the full command result is in the bot log as an error. A restore whose uploaded backup file is missing or
-empty says so with the tus file id only (`Backup file not found for tus file ID '<id>'.`); the bot log names the path.
+Any other failed mongorestore or mongodump run fails the restore or dump job with `<Restore|Dump> failed in step
+<tool>: <cause>` (`JobFailedException.CommandExecutionFailed`). The cause is taken from the tool's error text by an
+allow-list, never by masking: only the last clause (after the last `: `) of the tool's last `Failed:` line, with the
+clause before it when that is one plain word, cut before the first word that could name an internal (a path or file
+name, a URI, a host or host:port, a quoted text, an assignment, the word after `user`, `account` or `login`, the account
+the command names). Examples: `Restore failed in step mongorestore: gzip: invalid header`, `Restore failed in step
+mongorestore: no such host` (a server selection error that named the database host and port), `Restore failed in step
+mongorestore: no such file or directory`. When nothing is left the cause is `the tool reported an error, see the
+service log`. A tenant-notification warning is appended as a fixed text that names the tenant, which notification
+failed and `run ClearCache for the tenant`, never the engine's text (it embeds the bus error). Every other exception of a
+restore, dump or pre-sweep restore job fails it with `<Restore|Dump> failed: internal error, see the service log`; the
+job errors the jobs build themselves (a missing or empty uploaded backup file by its tus file id, a staged upload that
+disappeared, `DumpKeyMissing`) stay as they are. The command line, paths, hosts and accounts never reach
+`errorMessage`; the full command result or exception is in the bot log as an error.
 
 ### Restore: services that were not told about the tenant
 

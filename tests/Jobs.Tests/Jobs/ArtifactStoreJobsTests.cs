@@ -178,7 +178,7 @@ public class ArtifactStoreJobsTests : ArtifactStoreJobTestBase
             null, _env.Storage);
 
         await Assert.That(async () => await job.Run(Tenant, "db-1", "tus04", null, false, null, null))
-            .Throws<InvalidSecretFileException>();
+            .Throws<JobFailedException>().WithMessage("Restore failed: internal error, see the service log");
 
         await Assert.That(restores).IsEmpty();
         await Assert.That(Directory.Exists(_env.ScratchDirectory) &&
