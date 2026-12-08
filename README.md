@@ -416,19 +416,22 @@ which is then gone like after any restore that fails after the drop. The check n
 it cannot read it. A dump that holds an unpublished System version (e.g. from a development environment) cannot be
 restored where that version is not published.
 
-A refusal fails the restore job with the engine's message (`JobFailedException.RestoreFailed`): it starts with
-`RESTORE_SYSTEM_MODEL_REFUSED` and names each refused model, its version and the reason (`content_differs`,
+A refusal fails the restore job with a message rebuilt from the engine's refusal by an allow-list
+(`JobFailedException.RestoreFailed`): it starts with `RESTORE_SYSTEM_MODEL_REFUSED: the restore of tenant '<tenant>' was
+refused before the attach.` and names each refused model with its version and the reason (`content_differs`,
 `unknown_version`, `higher_major`, `unknown_model`, `inconsistent_rows`, `multiple_versions`, `below_floor`,
-`target_not_published`, `catalog_unavailable`, `system_tenant_unavailable`, `model_unreadable`, `upgrade_failed`), never
-model content. Two refusals name no model: when the dump's CK models could not be read for the check (the message ends
-with the cause of the mongorestore error, reduced as below, for example `... could not be read for the check (gzip:
-invalid header).`; the full text is in the bot log as an error), and when the host cannot run the check. A
-tenant-notification warning of the engine (a failed tenant-deleted notification after the drop: run ClearCache for the
-tenant) follows the message in the job error.
+`target_not_published`, `catalog_unavailable`, `system_tenant_unavailable`, `model_unreadable`, `upgrade_failed`,
+`dependency_unpublished`), each followed by a fixed text for that reason, then `The details are in the service log.`
+The engine's own detail texts never reach the job error (they can embed an exception text that names a host, an address
+or an account); the full refusal is in the bot log as an error. Two refusals name no model: when the dump's CK models
+could not be read for the check (the message ends with the cause of the mongorestore error, reduced as below, for
+example `... could not be read for the check (gzip: invalid header).`), and when the host cannot run the check (a fixed
+sentence). A tenant-notification warning of the engine (a failed tenant-deleted notification after the drop: run
+ClearCache for the tenant) follows the message in the job error.
 
 | Where | What the administrator sees |
 | --- | --- |
-| `system/v1/jobs/{jobId}` / `{tenantId}/v1/jobs/{jobId}` (`JobDto`) | `status` `Failed`, `errorMessage` = the engine message |
+| `system/v1/jobs/{jobId}` / `{tenantId}/v1/jobs/{jobId}` (`JobDto`) | `status` `Failed`, `errorMessage` = the allow-listed refusal |
 | `Restore-1` method | declared error `RESTORE_FAILED` with the job id; the job carries the message |
 | Restore of a pre-sweep dump | the same failed job; the Verify sweep does not run |
 

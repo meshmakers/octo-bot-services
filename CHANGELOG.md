@@ -20,6 +20,12 @@
   `DumpRepositoryJobTests.AbuseCase5_*`, `PreSweepDumpRestoreJobTests.RestoreJob_MongorestoreFails_*`,
   `PreSweepDumpRestoreJobTests.AbuseCase*`, `DumpRepositoryNativeTests.AbuseCase1_*`,
   `DumpRepositoryJobForOperationTests.AbuseCase5_*`, `JobsForOperationTests.AbuseCase5_*`.
+  A `RESTORE_SYSTEM_MODEL_REFUSED` refusal is rebuilt by an allow-list too (`JobFailedException.RefusalCause`): code,
+  tenant id, each refused `System`/`System.*` model id with its reason tag of the known set and a fixed text per reason,
+  or the fixed host-cannot-check sentence; the engine's detail texts stay in the bot log. Tests:
+  `RestoreRepositoryJobTests.AbuseCase6_*`, `PreSweepDumpRestoreJobTests.DumpKeyMissingMarker_*`,
+  `JobErrorMessageApiTests` (a failed job's status and download return only the job error message, never Hangfire's
+  `ExceptionDetails` or inner exceptions).
 - AB#10636 Fix (security): the log lines of `JobTenantAccessGuard` (tenant mismatch, parent-tenant grant, initiator-bound
   job of another user, service tokens) name the caller by its client id through the engine's `RtLoggableCaller`
   (sanitized, `none` when missing), never the subject (`sub`). Tests: `JobTenantAccessGuardNoSubjectLogTests`.

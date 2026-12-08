@@ -69,13 +69,11 @@ public partial class JobFailedException : Exception
 
     /// <summary>
     ///     The job failure of a failed engine restore. A refusal of the restore check of service-managed models fails the
-    ///     job with the engine's message (it names model, version and reason, never model content; nothing was
-    ///     attached). When the check could not read the dump, the engine embeds the tool's error output: it is reduced to
-    ///     its cause as <see cref="ToolCause" /> says. The message is followed by the tenant-notification warnings as
-    ///     <see cref="NotificationWarning" /> writes them: a refusal after the existing tenant was dropped can come with a
-    ///     failed tenant-deleted notification, whose recovery (ClearCache) must reach the administrator. A refusal whose
-    ///     job error differs from the engine's text is logged in full as an error. Every other failure is reported as
-    ///     <see cref="CommandExecutionFailed" /> describes, followed by the same warnings.
+    ///     job with <see cref="RefusalCause" />, rebuilt from an allow-list: none of the engine's free text reaches the
+    ///     job error. It is followed by the tenant-notification warnings as <see cref="NotificationWarning" /> writes
+    ///     them: a refusal after the existing tenant was dropped can come with a failed tenant-deleted notification,
+    ///     whose recovery (ClearCache) must reach the administrator. A refusal is logged in full as an error. Every other
+    ///     failure is reported as <see cref="CommandExecutionFailed" /> describes, followed by the same warnings.
     /// </summary>
     internal static Exception RestoreFailed(CommandResult commandResult, string tenantId, ILogger logger)
     {
@@ -85,27 +83,71 @@ public partial class JobFailedException : Exception
             return CommandExecutionFailed(commandResult, tenantId, "Restore", "mongorestore", logger);
         }
 
+        logger.LogError("Restore of tenant '{TenantId}' was refused: {CommandResult}", tenantId, commandResult);
+        return new JobFailedException(WithNotificationWarnings(RefusalCause(error, tenantId, commandResult),
+            commandResult, tenantId));
+    }
+
+    /// <summary>
+    ///     The job-error form of the engine's refusal <paramref name="error" />, by an allow-list: the code
+    ///     <see cref="RestoreSystemModelRefusedCode" /> and the tenant id of the job, then the cause of the tool error
+    ///     when the check could not read the dump (reduced as <see cref="ToolCause" /> says), the fixed sentence when the
+    ///     host cannot run the check, or per refused model its id (a service-managed model id with version) and its
+    ///     reason tag of the known set with a fixed text per reason. The engine's detail texts and anything else are
+    ///     dropped; the full refusal is in the service log.
+    /// </summary>
+    internal static string RefusalCause(string error, string tenantId, CommandResult? commandResult)
+    {
+        var head = $"{RestoreSystemModelRefusedCode}: the restore of tenant '{tenantId}' was refused before the attach";
         var marker = error.IndexOf(UnreadableDumpMarker, StringComparison.Ordinal);
-        string refusal;
         if (marker >= 0)
         {
-            var head = error[..(marker + UnreadableDumpMarker.Length)];
-            refusal = WithoutInternals(head, commandResult) + ToolCause(error[head.Length..], commandResult) + ").";
-        }
-        else
-        {
-            refusal = WithoutInternals(error, commandResult);
+            return $"{head}: {UnreadableDumpMarker}" +
+                   $"{ToolCause(error[(marker + UnreadableDumpMarker.Length)..], commandResult)}).";
         }
 
-        var message = WithNotificationWarnings(refusal, commandResult, tenantId);
-        if (!message.StartsWith(error, StringComparison.Ordinal) ||
-            Jobs.TenantNotificationWarnings.From(commandResult, tenantId).Count > 0)
+        if (error.Contains(HostCannotCheckText, StringComparison.Ordinal))
         {
-            logger.LogError("Restore of tenant '{TenantId}' was refused: {CommandResult}", tenantId, commandResult);
+            return $"{head}: {HostCannotCheckText}";
         }
 
-        return new JobFailedException(message);
+        var refusals = RefusedModel().Matches(error)
+            .Select(m => (Model: m.Groups["model"].Success ? $"'{m.Groups["model"].Value}' " : string.Empty,
+                Reason: m.Groups["reason"].Value))
+            .Distinct()
+            .Select(r => $"{r.Model}({r.Reason}): {RefusalReasonTexts[r.Reason]}.")
+            .ToList();
+        return refusals.Count == 0
+            ? $"{head}. {RefusalSeeLog}"
+            : $"{head}. {string.Join(" ", refusals)} {RefusalTrailer} {RefusalSeeLog}";
     }
+
+    private const string HostCannotCheckText =
+        "the service-managed CK models of the dump cannot be checked by this host.";
+
+    private const string RefusalTrailer =
+        "The tenant was not attached. A tenant restore accepts service-managed models (System, System.*) only as " +
+        "published in the CK catalog.";
+
+    private const string RefusalSeeLog = "The details are in the service log.";
+
+    private static readonly IReadOnlyDictionary<string, string> RefusalReasonTexts = new Dictionary<string, string>
+    {
+        ["content_differs"] = "its content differs from the published model of the same id",
+        ["unknown_version"] = "the CK catalog does not publish this version",
+        ["higher_major"] = "its major version is higher than the highest published major",
+        ["unknown_model"] = "the CK catalog publishes no version of this model",
+        ["below_floor"] = "it is below the platform's security floor",
+        ["target_not_published"] =
+            "the platform's version it would be raised to is not published with identical content",
+        ["inconsistent_rows"] = "the model records of the dump are inconsistent",
+        ["multiple_versions"] = "the dump holds more than one version of this model",
+        ["catalog_unavailable"] = "the CK catalog could not be read, so the model cannot be verified",
+        ["system_tenant_unavailable"] = "the platform's versions (system tenant) could not be read",
+        ["model_unreadable"] = "the service-managed CK models of the restored database could not be read",
+        ["upgrade_failed"] = "raising it to the platform's version failed",
+        ["dependency_unpublished"] = "it depends on a model the CK catalog does not publish"
+    };
 
     /// <summary>
     ///     The job failure of a failed mongodump or mongorestore run: "&lt;operation&gt; failed in step &lt;step&gt;:
@@ -248,26 +290,6 @@ public partial class JobFailedException : Exception
         return bare.Length == 0 || (!UnsafeWord().IsMatch(bare) && !accounts.Contains(bare));
     }
 
-    /// <summary>
-    ///     <paramref name="message" /> without internals: connection strings and other URIs, file system paths (also
-    ///     unquoted ones whose folder names contain spaces) and the accounts the command of
-    ///     <paramref name="commandResult" /> names (<c>--username</c>, the user of a URI). Used for the engine's own text
-    ///     of a refusal, never for tool output.
-    /// </summary>
-    internal static string WithoutInternals(string message, CommandResult? commandResult)
-    {
-        var text = ConnectionString().Replace(message, "<connection string>");
-        text = OtherUri().Replace(text, "<uri>");
-        text = QuotedPath().Replace(text, "${quote}<path>${quote}");
-        text = UnquotedPath().Replace(text, "<path>");
-        foreach (var account in AccountNames(commandResult?.Command))
-        {
-            text = Regex.Replace(text, $@"(?<![\w.@-]){Regex.Escape(account)}(?![\w.@-])", "<account>");
-        }
-
-        return text;
-    }
-
     private static IEnumerable<string> AccountNames(string? command)
     {
         if (string.IsNullOrEmpty(command))
@@ -280,6 +302,15 @@ public partial class JobFailedException : Exception
             .Where(user => user.Any(char.IsLetterOrDigit))
             .Distinct(StringComparer.Ordinal);
     }
+
+    private const string RefusedModelPattern =
+        @"(?:'(?<model>System(?:\.[A-Za-z][A-Za-z0-9]*)*-\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?)' )?" +
+        @"\((?<reason>content_differs|unknown_version|higher_major|unknown_model|below_floor|target_not_published|" +
+        @"inconsistent_rows|multiple_versions|catalog_unavailable|system_tenant_unavailable|model_unreadable|" +
+        @"upgrade_failed|dependency_unpublished)\): ";
+
+    [GeneratedRegex(RefusedModelPattern)]
+    private static partial Regex RefusedModel();
 
     [GeneratedRegex(@"(?<!\w)Failed: (?<text>.*)$")]
     private static partial Regex ToolFailedLine();
@@ -298,18 +329,6 @@ public partial class JobFailedException : Exception
 
     [GeneratedRegex(@"[/\\~@`'""%=:<>]|[A-Za-z0-9_-]\.[A-Za-z0-9_-]")]
     private static partial Regex UnsafeWord();
-
-    [GeneratedRegex(@"mongodb(?:\+srv)?://\S+", RegexOptions.IgnoreCase)]
-    private static partial Regex ConnectionString();
-
-    [GeneratedRegex(@"(?<quote>['""`])(?:[A-Za-z]:[\\/]|\\\\|/)(?:(?!\k<quote>).)*\k<quote>")]
-    private static partial Regex QuotedPath();
-
-    [GeneratedRegex(@"(?<![\w<])(?:[A-Za-z]:[\\/]|\\\\|/)[^\s'""`:,;]+(?: +[^\s'""`:,;]*[\\/][^\s'""`:,;]*)*")]
-    private static partial Regex UnquotedPath();
-
-    [GeneratedRegex(@"\b[A-Za-z][A-Za-z0-9+.\-]*://\S+")]
-    private static partial Regex OtherUri();
 
     [GeneratedRegex(@"--username[= ]['""]?(?<user>[^\s'""]+)")]
     private static partial Regex CommandUserOption();

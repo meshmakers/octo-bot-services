@@ -84,10 +84,12 @@ method this service hosts. User documentation: README "Repository dump as an asy
 The engine refuses a restore whose dump holds a service-managed CK model (`System`, `System.*`) that is not a genuine
 published one, before the attach (repository octo-construction-kit-engine-mongodb, file ck-model-import.md, "Restore check of service-managed models").
 Its failure `Error` starts with `RESTORE_SYSTEM_MODEL_REFUSED` and names model, version and reason, never content.
-`JobFailedException.RestoreFailed` (used by `RestoreRepositoryJob` and `RestorePreSweepDumpJob`) fails the job with that
-message (when the dump's CK models could not be read for the check, the embedded mongorestore output is reduced to its
-cause by `JobFailedException.ToolCause` and the full text is logged as an error; the rest of the engine's text goes
-through `WithoutInternals`), followed by the tenant-notification warnings (`JobFailedException.NotificationWarning`): the engine checks
+`JobFailedException.RestoreFailed` (used by `RestoreRepositoryJob` and `RestorePreSweepDumpJob`) logs that message in full
+as an error and fails the job with `JobFailedException.RefusalCause`, an allow-list rebuild of it: the code and the job's
+tenant id, then the cause of the embedded mongorestore output reduced by `JobFailedException.ToolCause` (dump's CK
+models could not be read for the check), the fixed host-cannot-check sentence, or per refused model its id
+(`System`/`System.*` with version) and its reason tag of the known set with a fixed text per reason; no other text of
+the engine passes. That is followed by the tenant-notification warnings (`JobFailedException.NotificationWarning`): the engine checks
 once before anything is dropped and once more before the attach, and a refusal of the second check comes after
 `dropExistingTenant` dropped the existing tenant, possibly with a failed tenant-deleted notification. Any other restore
 failure is `<operation> failed in step <tool>: <cause>` (`CommandExecutionFailed`) and logs the full command result.

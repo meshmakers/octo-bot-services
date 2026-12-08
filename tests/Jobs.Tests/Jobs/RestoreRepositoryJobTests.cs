@@ -148,7 +148,7 @@ public class RestoreRepositoryJobTests
     }
 
     [Test]
-    public async Task Run_SystemModelRefusal_FailsTheJobWithTheEngineMessageAsItIs()
+    public async Task Run_SystemModelRefusal_FailsTheJobWithTheCodeTheModelAndTheReason()
     {
         const string refusal = "RESTORE_SYSTEM_MODEL_REFUSED: the restore of tenant 'tenant-1' was refused before the " +
                                "attach. 'System.Identity-3.8.0' (content_differs): its content differs from the " +
@@ -157,7 +157,10 @@ public class RestoreRepositoryJobTests
         var exception = await Assert.That(async () => await RunWithEngineResultAsync(CommandResult.Failure(refusal)))
             .Throws<JobFailedException>();
 
-        await Assert.That(exception!.Message).IsEqualTo(refusal);
+        await Assert.That(exception!.Message)
+            .StartsWith("RESTORE_SYSTEM_MODEL_REFUSED: the restore of tenant 'tenant-1' was refused before the attach.");
+        await Assert.That(exception.Message).Contains("'System.Identity-3.8.0' (content_differs)");
+        await Assert.That(exception.Message).Contains("The tenant was not attached.");
         await Assert.That(exception.Message).DoesNotContain("Command 'mongorestore'");
     }
 
@@ -174,7 +177,8 @@ public class RestoreRepositoryJobTests
                 { Success = false, ExitCode = -1, Error = refusal, Output = deleteWarning }))
             .Throws<JobFailedException>();
 
-        await Assert.That(exception!.Message).StartsWith(refusal);
+        await Assert.That(exception!.Message).StartsWith("RESTORE_SYSTEM_MODEL_REFUSED:");
+        await Assert.That(exception.Message).Contains("'System.Identity-3.8.0' (upgrade_failed)");
         await Assert.That(exception.Message).Contains("run ClearCache for the tenant");
     }
 
@@ -429,6 +433,53 @@ public class RestoreRepositoryJobTests
         "error: dial tcp: lookup db-host.internal: no such host }, ] }";
 
     private const string AllowListHint = "the tool reported an error, see the service log";
+
+    private const string EmbeddedInternals =
+        "Unable to connect, EndPoint: db-host.example:27017 (10.42.7.15), file backups/octo/restore-1.gz, user " +
+        "octo-system-admin";
+
+    [Test]
+    [Arguments("'System.Identity-3.8.0' (catalog_unavailable): " + EmbeddedInternals + ".",
+        "'System.Identity-3.8.0' (catalog_unavailable)")]
+    [Arguments("(system_tenant_unavailable): " + EmbeddedInternals + ".", "(system_tenant_unavailable)")]
+    [Arguments("'System.Identity-3.8.0' (upgrade_failed): raising it to the platform's 'System.Identity-3.9.0' did " +
+               "not complete: " + EmbeddedInternals + ".", "'System.Identity-3.8.0' (upgrade_failed)")]
+    public async Task AbuseCase6_RefusalWithoutTheUnreadableMarkerEmbeddingHostPortIpPathAndAccount_ErrorKeepsOnlyCodeModelAndReason(
+        string refusalDetail, string modelAndReason)
+    {
+        var refusal = "RESTORE_SYSTEM_MODEL_REFUSED: the restore of tenant 'tenant-1' was refused before the attach. " +
+                      refusalDetail + " The tenant was not attached.";
+
+        var exception = await Assert.That(async () => await RunWithEngineResultAsync(CommandResult.Failure(refusal)))
+            .Throws<JobFailedException>();
+
+        await Assert.That(exception!.Message)
+            .StartsWith("RESTORE_SYSTEM_MODEL_REFUSED: the restore of tenant 'tenant-1' was refused before the attach.");
+        await Assert.That(exception.Message).Contains(modelAndReason);
+        foreach (var internalDetail in new[]
+                 {
+                     "db-host", "example", "27017", "10.42.7.15", "EndPoint", "backups", "restore-1.gz",
+                     "octo-system-admin", "Unable to connect", "System.Identity-3.9.0"
+                 })
+        {
+            await Assert.That(exception.Message).DoesNotContain(internalDetail);
+        }
+    }
+
+    [Test]
+    public async Task AbuseCase6_HostCannotRunTheCheckWithAnEmbeddedEndpoint_ErrorIsTheFixedSentence()
+    {
+        const string refusal = "RESTORE_SYSTEM_MODEL_REFUSED: the restore of tenant 'tenant-1' was refused before the " +
+                               "attach: the service-managed CK models of the dump cannot be checked by this host. " +
+                               EmbeddedInternals;
+
+        var exception = await Assert.That(async () => await RunWithEngineResultAsync(CommandResult.Failure(refusal)))
+            .Throws<JobFailedException>();
+
+        await Assert.That(exception!.Message).IsEqualTo(
+            "RESTORE_SYSTEM_MODEL_REFUSED: the restore of tenant 'tenant-1' was refused before the attach: the " +
+            "service-managed CK models of the dump cannot be checked by this host.");
+    }
 
     [Test]
     [Arguments(ServerSelectionError, "no such host")]

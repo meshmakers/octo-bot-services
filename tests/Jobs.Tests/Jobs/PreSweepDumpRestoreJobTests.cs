@@ -88,7 +88,8 @@ public class PreSweepDumpRestoreJobTests : ArtifactStoreJobTestBase
         var failure = await Assert.That(async () => await CreateRestoreJob().Run(Tenant, "run-s", null, null, null))
             .Throws<JobFailedException>();
 
-        await Assert.That(failure!.Message).IsEqualTo(refusal);
+        await Assert.That(failure!.Message).StartsWith("RESTORE_SYSTEM_MODEL_REFUSED:");
+        await Assert.That(failure.Message).Contains("'System.Identity-3.99.0' (unknown_version)");
         await _coordinator.DidNotReceive().SweepTenantAsync(Tenant, SecretSweepMode.Verify,
             Arg.Any<SecretSweepTrigger>(), Arg.Any<SecretSweepRunInfo?>(), Arg.Any<CancellationToken>());
     }
@@ -269,6 +270,23 @@ public class PreSweepDumpRestoreJobTests : ArtifactStoreJobTestBase
         await Assert.That(error!.Message).Contains("DumpKeyMissing");
         await Assert.That(restores).IsEmpty();
         await Assert.That(Directory.EnumerateFiles(_env.ScratchDirectory).Any()).IsFalse();
+    }
+
+    [Test]
+    public async Task DumpKeyMissingMarker_ReachesTheJobErrorUnchangedThroughRun()
+    {
+        await CreateRealCoordinator().SweepTenantAsync(Tenant, SecretSweepMode.Encrypt, SecretSweepTrigger.Manual,
+            new SecretSweepRunInfo("run-k"), CancellationToken.None);
+        var dumpFileName = (await _runs.GetRunsAsync(Tenant)).Single(r => r.RunId == "run-k").Dump!.FileName;
+        var rotated = _env.CreateStorage(ArtifactTestEnvironment.CreateProtector(
+            new Dictionary<string, byte[]> { ["k2"] = RandomNumberGenerator.GetBytes(32) }, "k2"));
+
+        var error = await Assert.That(async () => await CreateRestoreJob(rotated).Run(Tenant, "run-k", null, null,
+            null)).Throws<JobFailedException>();
+
+        await Assert.That(error!.Message).IsEqualTo(
+            $"The pre-sweep dump '{dumpFileName}' is encrypted with key id 'k1', which is not in the key ring " +
+            "(DumpKeyMissing). Add the key to SecretEncryption:Keys to restore it.");
     }
 
     [Test]
