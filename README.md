@@ -365,8 +365,8 @@ restore and passes the schema match: disable, drop the table, create it fresh (p
 loaded by CrateDB `COPY FROM`, counted against the manifest; a slice counts as loaded when the loaded rows equal its count and
 none was rejected), restore the backed-up status. One archive's failure (including a row count that does not match) is reported
 and the loop goes on; before anything is restored the job asks the stream data factory (cluster level, no tenant context) whether the native copy is ready, and again the repository before the first archive table is touched
-(`CheckStagingCopyReadinessAsync`); a missing job log filter or a missing native copy fails the restore there, naming the
-reason, and nothing is restored when the factory answers not ready (the repository check after the Mongo restore is a second line of defence). Should the filter disappear
+(`CheckStagingCopyReadinessAsync`); a missing job log filter or a missing native copy fails the restore there, naming
+which of the two it is (the storage's own reason is in the bot log), and nothing is restored when the factory answers not ready (the repository check after the Mongo restore is a second line of defence). Should the filter disappear
 while the loop runs, the loop stops after that archive and the rest are reported as not attempted. The run's staging files are deleted at the end. The
 job result lists per archive the outcome, rows and seconds, and `backupFormatVersion`. The restore works under the same or another
 tenant id (the files hold no tenant id). It fails **before the Mongo restore** with a message that names the missing piece when
@@ -416,19 +416,47 @@ which is then gone like after any restore that fails after the drop. The check n
 it cannot read it. A dump that holds an unpublished System version (e.g. from a development environment) cannot be
 restored where that version is not published.
 
-A refusal fails the restore job with the engine's message as it is (`JobFailedException.RestoreFailed`): it starts with
-`RESTORE_SYSTEM_MODEL_REFUSED` and names each refused model, its version and the reason (`content_differs`,
+A refusal fails the restore job with a message rebuilt from the engine's refusal by an allow-list
+(`JobFailedException.RestoreFailed`): it starts with `RESTORE_SYSTEM_MODEL_REFUSED: the restore of tenant '<tenant>' was
+refused before the attach.` and names each refused model with its version and the reason (`content_differs`,
 `unknown_version`, `higher_major`, `unknown_model`, `inconsistent_rows`, `multiple_versions`, `below_floor`,
-`target_not_published`, `catalog_unavailable`, `system_tenant_unavailable`, `model_unreadable`, `upgrade_failed`), never
-model content. Two refusals name no model: when the dump's CK models could not be read for the check (the message carries
-the mongorestore error), and when the host cannot run the check. A tenant-notification warning of the engine (a failed
-tenant-deleted notification after the drop: run ClearCache for the tenant) follows the message in the job error.
+`target_not_published`, `catalog_unavailable`, `system_tenant_unavailable`, `model_unreadable`, `upgrade_failed`,
+`dependency_unpublished`), each followed by a fixed text for that reason, then `The details are in the service log.`
+The engine's own detail texts never reach the job error (they can embed an exception text that names a host, an address
+or an account); the full refusal is in the bot log as an error. Two refusals name no model: when the dump's CK models
+could not be read for the check (the message ends with the cause of the mongorestore error, reduced as below, for
+example `... could not be read for the check (gzip: invalid header).`), and when the host cannot run the check (a fixed
+sentence). A tenant-notification warning of the engine (a failed tenant-deleted notification after the drop: run
+ClearCache for the tenant) follows the message in the job error.
 
 | Where | What the administrator sees |
 | --- | --- |
-| `system/v1/jobs/{jobId}` / `{tenantId}/v1/jobs/{jobId}` (`JobDto`) | `status` `Failed`, `errorMessage` = the engine message |
+| `system/v1/jobs/{jobId}` / `{tenantId}/v1/jobs/{jobId}` (`JobDto`) | `status` `Failed`, `errorMessage` = the allow-listed refusal |
 | `Restore-1` method | declared error `RESTORE_FAILED` with the job id; the job carries the message |
 | Restore of a pre-sweep dump | the same failed job; the Verify sweep does not run |
+
+Any other failed mongorestore or mongodump run fails the restore or dump job with `<Restore|Dump> failed in step
+<tool>: <cause>` (`JobFailedException.CommandExecutionFailed`). The cause is taken from the tool's error text by an
+allow-list, never by masking: only the last clause (after the last `: `) of the tool's last `Failed:` line, with the
+clause before it when that is one plain word, cut before the first word that could name an internal (a path or file
+name, a URI, a host or host:port, a quoted text, an assignment, the word after `user`, `username`, `account`, `login`
+or `principal` (also `user(<name>)`), the account the command names); when the clause before the cause ends with one
+of those keywords, the cause is dropped. Without a `Failed:` line the last line of the error output with a letter or
+digit is used. Examples: `Restore failed in step mongorestore: gzip: invalid header`, `Restore failed in step
+mongorestore: no such host` (a server selection error that named the database host and port), `Restore failed in step
+mongorestore: no such file or directory`. When nothing is left the cause is `the tool reported an error, see the
+service log`. A tenant-notification warning is appended as a fixed text that names the tenant, which notification
+failed and `run ClearCache for the tenant`, never the engine's text (it embeds the bus error). Every other exception of a
+restore, dump or pre-sweep restore job, also one raised before the job starts its work (the operation check of the
+`Restore-1` and `Dump-1` methods), fails it with `<Restore|Dump> failed: internal error, see the service log`; the
+job errors the jobs build themselves (a missing or empty uploaded backup file by its tus file id, a staged upload that
+disappeared, `DumpKeyMissing`) stay as they are. A failed native dump of archive data names the archive and only the
+allow-listed cause of the storage error. A format-2 restore whose archive data cannot be loaded says why in fixed
+words: the native copy is missing or its job log filter cannot be confirmed, the storage nodes lack room (how many of
+how many, the watermark, what a node needs and the room of the fullest, no node names), the staging area cannot be
+used, or the container cannot be read (the allow-listed cause, else `the reason is in the service log`). The command
+line, paths, hosts and accounts never reach
+`errorMessage`; the full command result or exception is in the bot log as an error.
 
 ### Restore: services that were not told about the tenant
 
@@ -447,7 +475,7 @@ dropped one. The recovery is a **ClearCache of the tenant**. The engine reports 
 | Bot log | one WARN per warning |
 
 A restore that **fails** after a failed notification names the recovery in the job error (`errorMessage`) as well: when the
-engine result is a failure, the job error embeds the whole engine result, `Output` included; when the engine restore succeeded
+engine result is a failure, the job error is followed by the warnings; when the engine restore succeeded
 and a later step of the job throws (archive restore, the Verify sweep of a pre-sweep dump restore), the job error is the
 exception message followed by the warnings.
 

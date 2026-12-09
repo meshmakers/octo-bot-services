@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+- AB#10656 Fix: a failed mongorestore or mongodump run no longer puts the command line, internal paths, the connection
+  string or the database account into the job error (`errorMessage`): it names the step and the tool's own error text
+  (`Restore failed in step mongorestore: …`), keeps the ClearCache warnings, and the full detail goes to the bot log.
+  The same replacement covers the mongorestore error a `RESTORE_SYSTEM_MODEL_REFUSED` message embeds when the dump's
+  CK models could not be read for the check. The replacement also covers URIs of any scheme, unquoted paths with spaces
+  in a folder name, the account the command names and the appended tenant-notification warnings; a missing or empty
+  uploaded backup file is reported with its tus file id instead of its path. The cause is chosen by an allow-list
+  (`Restore failed in step mongorestore: <cause>`, the last clause of the tool's `Failed:` line cut before any word that
+  could name a path, URI, host, port or account, else `the tool reported an error, see the service log`), the
+  tenant-notification warnings are appended as fixed texts, and any other exception of a dump, restore or pre-sweep
+  restore job (also at the `Restore-1`/`Dump-1` operation check) fails it with `<Restore|Dump> failed: internal error,
+  see the service log`; a failed native archive dump names only the allow-listed cause of the storage error.
+  Docs: README "Restore: refused service-managed CK models", `docs/repository-methods.md`. Tests:
+  `RestoreRepositoryJobTests.Run_MongorestoreFailure*`, `RestoreRepositoryJobTests.Run_BackupFile*`,
+  `RestoreRepositoryJobTests.AbuseCase*`, `DumpRepositoryJobTests.Run_FailedMongodump_*`,
+  `DumpRepositoryJobTests.AbuseCase5_*`, `PreSweepDumpRestoreJobTests.RestoreJob_MongorestoreFails_*`,
+  `PreSweepDumpRestoreJobTests.AbuseCase*`, `DumpRepositoryNativeTests.AbuseCase1_*`,
+  `DumpRepositoryJobForOperationTests.AbuseCase5_*`, `JobsForOperationTests.AbuseCase5_*`.
+  A `RESTORE_SYSTEM_MODEL_REFUSED` refusal is rebuilt by an allow-list too (`JobErrorText.RefusalCause`): code,
+  tenant id, each refused `System`/`System.*` model id with its reason tag of the known set and a fixed text per reason,
+  or the fixed host-cannot-check sentence; the engine's detail texts stay in the bot log. Tests:
+  `RestoreRepositoryJobTests.AbuseCase6_*`, `PreSweepDumpRestoreJobTests.DumpKeyMissingMarker_*`,
+  `JobErrorMessageApiTests` (a failed job's status and download return only the job error message, never Hangfire's
+  `ExceptionDetails` or inner exceptions).
+  A format-2 restore that cannot load its archive data no longer puts the storage's reason into the job error (it
+  can name a storage node, host or address): readiness and disk headroom are named in fixed words from their flags
+  and numbers, the staging-area reason and a container read error by the allow-list; the full reason is logged as
+  an error. An account after `user`/`account` in the clause the cause drops (`authenticate user: alice`) or glued to
+  the keyword (`user(alice)`) no longer passes. The allow-list moved to `JobErrorText`. Tests:
+  `RestoreRepositoryNativeTests.AbuseCase8_*`, `RestoreRepositoryJobTests.AbuseCase9_*`.
 - AB#10636 Fix (security): the log lines of `JobTenantAccessGuard` (tenant mismatch, parent-tenant grant, initiator-bound
   job of another user, service tokens) name the caller by its client id through the engine's `RtLoggableCaller`
   (sanitized, `none` when missing), never the subject (`sub`). Tests: `JobTenantAccessGuardNoSubjectLogTests`.
@@ -12,7 +42,6 @@
   subject. Export sessions carry the client id too (`ExportCallerContext.Require(..., clientId)`). Needs the engine and
   common-services packages of AB#10592. A rollback of bot-services strands queued imports that use the new
   signature (they fail without retry; run them again), as with the roles overload of AB#10108.
-
 - AB#9286 New: the job answer (`JobDto`) of a restore carries `warnings`, one entry per failed tenant notification (each
   naming the recovery, run ClearCache for the tenant), and an empty list for a repository restore without (`null` for a pre-sweep dump restore without warnings and other jobs); `reason` keeps the joined
   text for clients that do not read the list. A rollup reconcile that failed (`ok: false`) with no failed archive or

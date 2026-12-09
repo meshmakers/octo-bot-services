@@ -96,16 +96,25 @@ public partial class RestoreRepositoryJob(
         IBotCancellationToken? cancellationToken)
     {
         var ct = cancellationToken?.ShutdownToken ?? CancellationToken.None;
-        _progress = await OperationJobGuard.EnterAsync(performContext, OperationJobParameterNames.Generic,
-            operationGate, tenantId, operationId, "restore", logger, ct);
-        var result = await RunCoreAsync(tenantId, databaseName, tusFileId, oldDatabaseName, restoreArchiveData,
-            false, performContext, ct);
-        if (result != null)
+        try
         {
-            OperationJobGuard.WriteResult(performContext, RestoreOperationSummary.From(result).ToJson(), logger);
-        }
+            _progress = await OperationJobGuard.EnterAsync(performContext, OperationJobParameterNames.Generic,
+                operationGate, tenantId, operationId, "restore", logger, ct);
+            var result = await RunCoreAsync(tenantId, databaseName, tusFileId, oldDatabaseName, restoreArchiveData,
+                false, performContext, ct);
+            if (result != null)
+            {
+                OperationJobGuard.WriteResult(performContext, RestoreOperationSummary.From(result).ToJson(), logger);
+            }
 
-        return result;
+            return result;
+        }
+        catch (Exception e) when (e is not JobFailedException and not OperationCanceledException)
+        {
+            logger.LogError(e, "Restore operation '{OperationId}' of tenant '{TenantId}' failed", operationId,
+                tenantId);
+            throw JobFailedException.InternalError("Restore");
+        }
     }
 
     private async Task<RestoreRepositoryResult?> RunCoreAsync(string tenantId, string databaseName, string cacheKey,
@@ -171,8 +180,9 @@ public partial class RestoreRepositoryJob(
             }
             else if (!File.Exists(filePath))
             {
-                throw new JobFailedException(
-                    $"Backup file not found at '{filePath}' for tus file ID '{cacheKey}'.");
+                logger.LogError("Backup file of tenant '{TenantId}' for tus file ID '{TusFileId}' not found at '{FilePath}'",
+                    tenantId, cacheKey, filePath);
+                throw new JobFailedException($"Backup file not found for tus file ID '{cacheKey}'.");
             }
             else if (artifactStorage != null)
             {
@@ -192,8 +202,10 @@ public partial class RestoreRepositoryJob(
             var fileInfo = new FileInfo(filePath);
             if (fileInfo.Length == 0)
             {
+                logger.LogError("Backup file of tenant '{TenantId}' for tus file ID '{TusFileId}' at '{FilePath}' is empty",
+                    tenantId, cacheKey, filePath);
                 throw new JobFailedException(
-                    $"Backup file at '{filePath}' for tus file ID '{cacheKey}' is empty (0 bytes). The upload may not have completed successfully.");
+                    $"Backup file for tus file ID '{cacheKey}' is empty (0 bytes). The upload may not have completed successfully.");
             }
 
             if (staged == null)
@@ -253,10 +265,16 @@ public partial class RestoreRepositoryJob(
             {
                 // The database is restored but a step after it failed (archives, secret sweep): the job error still
                 // names the recovery of the failed tenant notification.
-                throw NotificationWarningsFailure(e, _notificationWarnings);
+                throw NotificationWarningsFailure(e, _notificationWarnings, tenantId);
             }
 
-            throw;
+            var failure = JobFailedException.ForJobError(e, "Restore");
+            if (ReferenceEquals(failure, e))
+            {
+                throw;
+            }
+
+            throw failure;
         }
         finally
         {
@@ -414,7 +432,7 @@ public partial class RestoreRepositoryJob(
 
         if (!r.Success)
         {
-            throw JobFailedException.RestoreFailed(r, tenantId);
+            throw JobFailedException.RestoreFailed(r, tenantId, logger);
         }
 
         logger.LogInformation("Restored database '{DatabaseName}' for tenant '{TenantId}'", databaseName, tenantId);
@@ -925,10 +943,13 @@ public partial class RestoreRepositoryJob(
 
     /// <summary>
     ///     The failure of a restore that threw after the database was restored and a tenant notification failed: the
-    ///     message of <paramref name="cause" /> followed by the warnings, which name the recovery (run ClearCache).
+    ///     job error of <paramref name="cause" /> (<see cref="JobFailedException.ForJobError" />) followed by the warnings
+    ///     as <see cref="JobFailedException.NotificationWarning" /> writes them, which name the recovery (run ClearCache).
     /// </summary>
-    internal static JobFailedException NotificationWarningsFailure(Exception cause, IEnumerable<string> warnings) =>
-        new($"{cause.Message} {string.Join(" ", warnings)}", cause);
+    internal static JobFailedException NotificationWarningsFailure(Exception cause, IEnumerable<string> warnings,
+        string tenantId) =>
+        new($"{JobFailedException.ForJobError(cause, "Restore").Message} " +
+            string.Join(" ", warnings.Select(w => JobFailedException.NotificationWarning(w, tenantId))), cause);
 
     /// <summary>
     ///     Progress of the archive restore: 50 % after the database, up to 85 % before the last archive. Parameters are the

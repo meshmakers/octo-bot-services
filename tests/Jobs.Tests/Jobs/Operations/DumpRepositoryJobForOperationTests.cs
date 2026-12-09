@@ -97,6 +97,25 @@ public class DumpRepositoryJobForOperationTests
     }
 
     [Test]
+    public async Task AbuseCase5_GateErrorNamingTheDatabaseHost_ErrorIsTheInternalErrorAndTheLogKeepsIt()
+    {
+        ArrangeSuccessfulDump();
+        var timeout = new TimeoutException("A timeout occurred after 30000ms. EndPoint: db-host.example:27017");
+        _gate.IsOperationOpenAsync(Tenant, OperationId, Arg.Any<CancellationToken>())
+            .Returns<Task<bool>>(_ => throw timeout);
+        var context = new FakePerformContext("job-1");
+
+        var error = await Assert.That(async () =>
+                await CreateJob().RunForOperation(Tenant, false, OperationId, context.Context, null))
+            .Throws<JobFailedException>();
+
+        await Assert.That(error!.Message).IsEqualTo("Dump failed: internal error, see the service log");
+        await Assert.That(_logger.ReceivedCalls().Any(c =>
+            c.GetMethodInfo().Name == nameof(ILogger.Log) && (LogLevel)c.GetArguments()[0]! == LogLevel.Error &&
+            ReferenceEquals(c.GetArguments()[3], timeout))).IsTrue();
+    }
+
+    [Test]
     public async Task RunForOperation_OperationNoLongerOpen_IsRefusedWithoutDump()
     {
         ArrangeSuccessfulDump();

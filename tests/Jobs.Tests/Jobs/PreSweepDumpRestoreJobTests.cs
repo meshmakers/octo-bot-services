@@ -88,7 +88,8 @@ public class PreSweepDumpRestoreJobTests : ArtifactStoreJobTestBase
         var failure = await Assert.That(async () => await CreateRestoreJob().Run(Tenant, "run-s", null, null, null))
             .Throws<JobFailedException>();
 
-        await Assert.That(failure!.Message).IsEqualTo(refusal);
+        await Assert.That(failure!.Message).StartsWith("RESTORE_SYSTEM_MODEL_REFUSED:");
+        await Assert.That(failure.Message).Contains("'System.Identity-3.99.0' (unknown_version)");
         await _coordinator.DidNotReceive().SweepTenantAsync(Tenant, SecretSweepMode.Verify,
             Arg.Any<SecretSweepTrigger>(), Arg.Any<SecretSweepRunInfo?>(), Arg.Any<CancellationToken>());
     }
@@ -111,8 +112,108 @@ public class PreSweepDumpRestoreJobTests : ArtifactStoreJobTestBase
         var failure = await Assert.That(async () => await CreateRestoreJob().Run(Tenant, "run-v", null, null, null))
             .Throws<JobFailedException>();
 
-        await Assert.That(failure!.Message).Contains("verify failed (test)");
+        await Assert.That(failure!.Message).StartsWith("Restore failed: internal error, see the service log");
+        await Assert.That(failure.Message).DoesNotContain("verify failed (test)");
         await Assert.That(failure.Message).Contains("run ClearCache for the tenant");
+    }
+
+    [Test]
+    public async Task AbuseCase2_NotificationWarningNamingTheBusAccountAfterAFailedVerify_ErrorHidesTheAccount()
+    {
+        await CreateRealCoordinator().SweepTenantAsync(Tenant, SecretSweepMode.Encrypt, SecretSweepTrigger.Manual,
+            new SecretSweepRunInfo("run-a"), CancellationToken.None);
+        CaptureRestores(() => new CommandResult
+        {
+            Success = true, TenantCreatedNotificationFailed = true,
+            Output = "Tenant 'tenant-1' was restored and attached to database 'tenant1db', but the tenant-created " +
+                     "notification failed (ACCESS_REFUSED - Login was refused using authentication mechanism PLAIN " +
+                     "for octo-bus-account). The services have not set the tenant up: run ClearCache for the tenant."
+        });
+        _coordinator.SweepTenantAsync(Tenant, SecretSweepMode.Verify, Arg.Any<SecretSweepTrigger>(),
+                Arg.Any<SecretSweepRunInfo?>(), Arg.Any<CancellationToken>())
+            .Returns<SecretSweepReport>(_ => throw new InvalidOperationException("verify failed (test)"));
+
+        var failure = await Assert.That(async () => await CreateRestoreJob().Run(Tenant, "run-a", null, null, null))
+            .Throws<JobFailedException>();
+
+        await Assert.That(failure!.Message).Contains("tenant-created notification failed");
+        await Assert.That(failure.Message).Contains("run ClearCache for the tenant");
+        foreach (var internalDetail in new[] { "octo-bus-account", "ACCESS_REFUSED", "PLAIN", "tenant1db" })
+        {
+            await Assert.That(failure.Message).DoesNotContain(internalDetail);
+        }
+    }
+
+    [Test]
+    public async Task AbuseCase5_ArtifactStoreErrorNamingAPath_ErrorIsTheInternalError()
+    {
+        await CreateRealCoordinator().SweepTenantAsync(Tenant, SecretSweepMode.Encrypt, SecretSweepTrigger.Manual,
+            new SecretSweepRunInfo("run-io"), CancellationToken.None);
+        var storage = Substitute.For<IBotArtifactStorage>();
+        storage.CreateScratchFilePath(Arg.Any<string>()).Returns(Path.Combine(_env.ScratchDirectory, "x.restore"));
+        storage.TryWritePlainToFileAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<CancellationToken>())
+            .Returns<bool>(_ => throw new IOException(
+                "Could not find a part of the path '/var/octo/artifacts/presweep/tenant-1/dump.octoenc'."));
+
+        var failure = await Assert.That(async () =>
+                await CreateRestoreJob(storage).Run(Tenant, "run-io", null, null, null))
+            .Throws<JobFailedException>();
+
+        await Assert.That(failure!.Message).IsEqualTo("Restore failed: internal error, see the service log");
+    }
+
+    [Test]
+    public async Task RestoreJob_MongorestoreFails_ErrorNamesTheStepAndCarriesNoCommandLinePathOrAccount()
+    {
+        await CreateRealCoordinator().SweepTenantAsync(Tenant, SecretSweepMode.Encrypt, SecretSweepTrigger.Manual,
+            new SecretSweepRunInfo("run-f"), CancellationToken.None);
+        CaptureRestores(() => new CommandResult
+        {
+            Success = false,
+            ExitCode = 1,
+            Command = "mongorestore --uri=mongodb://***:***@db-host.internal:27017/ --username=system-admin-account " +
+                      "--archive=/var/octo/scratch/presweep-1.restore --gzip --drop",
+            Error = "2026-01-01T10:00:00.010+0000\tFailed: error restoring from archive " +
+                    "/var/octo/scratch/presweep-1.restore: authentication failed for system-admin-account\n"
+        });
+
+        var failure = await Assert.That(async () => await CreateRestoreJob().Run(Tenant, "run-f", null, null, null))
+            .Throws<JobFailedException>();
+
+        await Assert.That(failure!.Message).StartsWith("Restore failed in step mongorestore:");
+        await Assert.That(failure.Message).Contains("authentication failed");
+        foreach (var internalDetail in new[]
+                     { "--uri", "--username", "--archive", "mongodb://", "db-host.internal", "system-admin-account", "/var/octo" })
+        {
+            await Assert.That(failure.Message).DoesNotContain(internalDetail);
+        }
+    }
+
+    [Test]
+    public async Task RestoreJob_VerifyThrowsAfterANotificationWarningNamingAUriAndAPath_TheJobErrorHidesThem()
+    {
+        await CreateRealCoordinator().SweepTenantAsync(Tenant, SecretSweepMode.Encrypt, SecretSweepTrigger.Manual,
+            new SecretSweepRunInfo("run-w"), CancellationToken.None);
+        CaptureRestores(() => new CommandResult
+        {
+            Success = true, TenantCreatedNotificationFailed = true,
+            Output = "Tenant 'tenant-1' was restored, but the tenant-created notification failed " +
+                     "(amqp://bus-user:bus-pass@rabbit.internal:5672/octo unreachable, see /var/octo/logs/bus.log): " +
+                     "run ClearCache for the tenant."
+        });
+        _coordinator.SweepTenantAsync(Tenant, SecretSweepMode.Verify, Arg.Any<SecretSweepTrigger>(),
+                Arg.Any<SecretSweepRunInfo?>(), Arg.Any<CancellationToken>())
+            .Returns<SecretSweepReport>(_ => throw new InvalidOperationException("verify failed (test)"));
+
+        var failure = await Assert.That(async () => await CreateRestoreJob().Run(Tenant, "run-w", null, null, null))
+            .Throws<JobFailedException>();
+
+        await Assert.That(failure!.Message).Contains("run ClearCache for the tenant");
+        foreach (var internalDetail in new[] { "amqp://", "bus-user", "bus-pass", "rabbit.internal", "/var/octo" })
+        {
+            await Assert.That(failure.Message).DoesNotContain(internalDetail);
+        }
     }
 
     [Test]
@@ -169,6 +270,23 @@ public class PreSweepDumpRestoreJobTests : ArtifactStoreJobTestBase
         await Assert.That(error!.Message).Contains("DumpKeyMissing");
         await Assert.That(restores).IsEmpty();
         await Assert.That(Directory.EnumerateFiles(_env.ScratchDirectory).Any()).IsFalse();
+    }
+
+    [Test]
+    public async Task DumpKeyMissingMarker_ReachesTheJobErrorUnchangedThroughRun()
+    {
+        await CreateRealCoordinator().SweepTenantAsync(Tenant, SecretSweepMode.Encrypt, SecretSweepTrigger.Manual,
+            new SecretSweepRunInfo("run-k"), CancellationToken.None);
+        var dumpFileName = (await _runs.GetRunsAsync(Tenant)).Single(r => r.RunId == "run-k").Dump!.FileName;
+        var rotated = _env.CreateStorage(ArtifactTestEnvironment.CreateProtector(
+            new Dictionary<string, byte[]> { ["k2"] = RandomNumberGenerator.GetBytes(32) }, "k2"));
+
+        var error = await Assert.That(async () => await CreateRestoreJob(rotated).Run(Tenant, "run-k", null, null,
+            null)).Throws<JobFailedException>();
+
+        await Assert.That(error!.Message).IsEqualTo(
+            $"The pre-sweep dump '{dumpFileName}' is encrypted with key id 'k1', which is not in the key ring " +
+            "(DumpKeyMissing). Add the key to SecretEncryption:Keys to restore it.");
     }
 
     [Test]

@@ -164,11 +164,12 @@ public partial class DumpRepositoryJob
         IReadOnlyDictionary<OctoObjectId, ArchiveCopyDumpResult> done, Exception? inner)
     {
         var doneSlices = done.Values.Sum(r => r.Slices.Count(s => s.IsSuccess));
-        var message =
-            $"The native dump of archive '{archiveRtId}' of tenant '{tenantId}' failed: {reason} " +
+        string Message(string cause) =>
+            $"The native dump of archive '{archiveRtId}' of tenant '{tenantId}' failed: {cause} " +
             $"Done before: {done.Count} archive(s), {doneSlices} slice(s) ({string.Join(", ", done.Keys)}). " +
             "The staging files of the run were deleted.";
-        logger.LogError("{Message}", message);
+        logger.LogError("{Message}", Message(reason));
+        var message = Message(JobErrorText.ToolCause(reason, null) + ".");
         return inner == null ? new JobFailedException(message) : new JobFailedException(message, inner);
     }
 

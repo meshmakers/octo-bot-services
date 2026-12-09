@@ -84,12 +84,39 @@ method this service hosts. User documentation: README "Repository dump as an asy
 The engine refuses a restore whose dump holds a service-managed CK model (`System`, `System.*`) that is not a genuine
 published one, before the attach (repository octo-construction-kit-engine-mongodb, file ck-model-import.md, "Restore check of service-managed models").
 Its failure `Error` starts with `RESTORE_SYSTEM_MODEL_REFUSED` and names model, version and reason, never content.
-`JobFailedException.RestoreFailed` (used by `RestoreRepositoryJob` and `RestorePreSweepDumpJob`) fails the job with that
-message as it is, followed by the engine's tenant-notification warnings (`TenantNotificationWarnings`): the engine checks
+`JobFailedException.RestoreFailed` (used by `RestoreRepositoryJob` and `RestorePreSweepDumpJob`) logs that message in full
+as an error and fails the job with `JobErrorText.RefusalCause`, an allow-list rebuild of it: the code and the job's
+tenant id, then the cause of the embedded mongorestore output reduced by `JobErrorText.ToolCause` (dump's CK
+models could not be read for the check), the fixed host-cannot-check sentence, or per refused model its id
+(`System`/`System.*` with version) and its reason tag of the known set with a fixed text per reason; no other text of
+the engine passes. That is followed by the tenant-notification warnings (`JobFailedException.NotificationWarning`): the engine checks
 once before anything is dropped and once more before the attach, and a refusal of the second check comes after
 `dropExistingTenant` dropped the existing tenant, possibly with a failed tenant-deleted notification. Any other restore
-failure keeps the command details (`CommandExecutionFailed`). The `Restore-1` method
-reports it as `RESTORE_FAILED` like every failed restore job, so System.Bot needs no new declared error. Tests:
+failure is `<operation> failed in step <tool>: <cause>` (`CommandExecutionFailed`) and logs the full command result.
+`ToolCause` is an allow-list: the last clause of the tool's last `Failed:` line (also inside the engine's
+staging-restore message), else of the last line of its error output with a letter or digit, with the clause before it
+when that is one plain word, cut before the first word that could name an internal (a word with a path separator,
+`~`, `@`, a quote, `%`, `=`, `:`, `<`, `>` or a dot between letters or digits, the word after `user`, `account`,
+`username`, `login` or `principal`, also with the account glued to it in brackets as in `user(alice)`, an account the
+command names); a dangling connective at the cut is dropped; when the clause before the cause ends with one of those
+account keywords (`authenticate user: alice`) the cause is the account and is dropped; nothing left gives `the tool
+reported an error, see the service log`, no output the exit code. The allow-list lives in `JobErrorText`
+(`src/Jobs/JobErrorText.cs`); `JobFailedException` builds the job failures from it. `NotificationWarning` writes a
+tenant-notification warning as a fixed text per notification (tenant-created, tenant-deleted, other) that ends with
+`run ClearCache for the tenant`. Every other exception of `RestoreRepositoryJob`, `DumpRepositoryJob` and
+`RestorePreSweepDumpJob`, including the `RunForOperation` entry with its `OperationJobGuard` check, becomes
+`JobFailedException.InternalError` (`<operation> failed: internal error, see the service
+log`, via `ForJobError`; a `JobFailedException` the job built and a cancellation stay), also as the first part of
+`RestoreRepositoryJob.NotificationWarningsFailure`. A missing or empty uploaded backup file fails the job with the tus
+file id only and logs the path. `DumpRepositoryJob.NativeDumpFailed` puts only `ToolCause` of the storage error into the
+job error and logs the full text. The format-2 restore (`RestoreRepositoryJob.Native.cs`) never puts a reason of the
+storage into the job error: a native copy that is not ready is named from its flags only
+(`JobErrorText.ReadinessCause`: no native copy, or the job log filter cannot be confirmed, which also covers a storage
+that could not be asked), insufficient disk headroom from its numbers only (`JobErrorText.HeadroomCause`: refused nodes
+of all nodes, the watermark when it is a plain size or percentage, what a node needs, the room of the fullest; no node
+name), and the staging-area reason and the error of a container that cannot be read by `JobErrorText.ReasonCause`
+(`ToolCause` with `the reason is in the service log` as its fixed text); each logs the full reason as an error. Tests:
+`RestoreRepositoryNativeTests.AbuseCase8_*`, `RestoreRepositoryJobTests.AbuseCase9_*`. The `Restore-1` method reports it as `RESTORE_FAILED` like every failed restore job, so System.Bot needs no new declared error. Tests:
 `RestoreRepositoryJobTests.Run_SystemModelRefusal_*`, `PreSweepDumpRestoreJobTests.RestoreJob_SystemModelRefusal_*`.
 
 ## Restore jobs report failed tenant notifications (System.Bot 3.9.0)
@@ -101,9 +128,9 @@ reads the warnings (output lines naming ClearCache, plus a fallback for `TenantC
 `Controllers/RestoreOutcome` turns them into `Outcome = SucceededWithWarnings`, `JobDto.Warnings` (one entry per warning; empty for a
 repository restore without, `null` when the result has no restore fields) and `JobDto.Reason` (the warnings joined, for clients that do not read `Warnings`); `RestoreOperationSummary.ClearCacheRequired`
 becomes `RepositoryRestoreResult.ClearCacheRequired` (optional record member, so 3.9.0 is a Minor). A failed restore already
-carries the line in the job error (`JobFailedException.CommandExecutionFailed` embeds `CommandResult.ToString()`); a job that
-throws after a successful engine restore with warnings rethrows `RestoreRepositoryJob.NotificationWarningsFailure` (message plus
-warnings; cancellation is rethrown unchanged). The dump job never detaches, so it has no such warning. A rollup reconcile
+carries the line in the job error (`JobFailedException.CommandExecutionFailed` appends the warnings); a job that
+throws after a successful engine restore with warnings rethrows `RestoreRepositoryJob.NotificationWarningsFailure` (the job
+error of the exception plus the warnings as `JobFailedException.NotificationWarning` writes them; cancellation is rethrown unchanged). The dump job never detaches, so it has no such warning. A rollup reconcile
 with `Ok = false` and no failed archive or blocking not-checked rollup becomes one blocking `JobDto.NotCheckedRollups` entry
 with cause `ReconcileFailed` (reason `FailedStep`), so a client never takes it for a warning-only restore. Details: README
 "Restore: services that were not told about the tenant".

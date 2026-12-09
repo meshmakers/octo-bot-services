@@ -141,7 +141,9 @@ public partial class RestoreRepositoryJob
         }
         catch (InvalidDataException e)
         {
-            throw new JobFailedException($"The backup container of tenant '{tenantId}' cannot be read: {e.Message}", e);
+            logger.LogError(e, "The backup container of tenant '{TenantId}' cannot be read", tenantId);
+            throw new JobFailedException(
+                $"The backup container of tenant '{tenantId}' cannot be read: {JobErrorText.ReasonCause(e.Message)}.", e);
         }
     }
 
@@ -173,11 +175,12 @@ public partial class RestoreRepositoryJob
             return;
         }
 
-        logger.LogWarning("The archive data of the backup for tenant '{TenantId}' does not fit on the storage nodes: {Reason}",
+        logger.LogError("The archive data of the backup for tenant '{TenantId}' does not fit on the storage nodes: {Reason}",
             tenantId, headroom.Reason);
         throw new JobFailedException(
-            $"The archive data of the backup for tenant '{tenantId}' does not fit on the storage nodes: {headroom.Reason} " +
-            "Nothing was restored. Free disk space or add storage nodes and run the restore again.");
+            $"The archive data of the backup for tenant '{tenantId}' does not fit on the storage nodes: " +
+            $"{JobErrorText.HeadroomCause(headroom)}. Nothing was restored. Free disk space or add storage nodes and " +
+            "run the restore again. The details are in the service log.");
     }
 
     private async Task<RestoreRepositoryResult> RestoreNativeAsync(string tenantId, string databaseName,
@@ -208,10 +211,12 @@ public partial class RestoreRepositoryJob
             // Everything that can be decided before the tenant is touched is decided here.
             if (stagingFactory is not { IsSupported: true })
             {
+                var unsupportedReason = stagingFactory?.UnsupportedReason ?? "no staging location factory is registered";
+                logger.LogError("The backup of tenant '{TenantId}' needs a staging area for its archive data: {Reason}",
+                    tenantId, unsupportedReason);
                 throw new JobFailedException(
                     $"The backup of tenant '{tenantId}' is format 2 (native archive copy) and its archive data needs a " +
-                    $"staging area, but {stagingFactory?.UnsupportedReason ?? "no staging location factory is registered"}. " +
-                    "Nothing was restored.");
+                    $"staging area, but {JobErrorText.ReasonCause(unsupportedReason)}. Nothing was restored.");
             }
 
             // The cluster-level readiness (job log filter, native copy) is asked of the factory, which needs no tenant:
@@ -222,9 +227,12 @@ public partial class RestoreRepositoryJob
                 var readiness = await streamDataFactory.CheckStagingCopyReadinessAsync(ct);
                 if (readiness is { IsReady: false })
                 {
+                    logger.LogError("The native copy for the restore of tenant '{TenantId}' is not ready: {Reason}",
+                        tenantId, readiness.Reason ?? "not ready");
                     throw new JobFailedException(
                         $"The backup of tenant '{tenantId}' is format 2 (native archive copy), but this installation " +
-                        $"cannot run the native copy: {readiness.Reason ?? "not ready"} Nothing was restored.");
+                        $"cannot run the native copy: {JobErrorText.ReadinessCause(readiness)}. Nothing was restored. " +
+                        "The reason is in the service log.");
                 }
             }
 
@@ -270,9 +278,12 @@ public partial class RestoreRepositoryJob
             var readiness = await repository.CheckStagingCopyReadinessAsync(ct);
             if (readiness is { IsReady: false })
             {
+                logger.LogError("The native copy for the archive data of tenant '{TenantId}' is not ready: {Reason}",
+                    tenantId, readiness.Reason ?? "the native copy is not ready");
                 throw new JobFailedException(
                     $"Tenant '{tenantId}' was restored in Mongo, but its archive data (format 2) cannot be loaded: " +
-                    $"{readiness.Reason ?? "the native copy is not ready"} The archives were left untouched.");
+                    $"{JobErrorText.ReadinessCause(readiness)}. The archives were left untouched. The reason is in the " +
+                    "service log.");
             }
         }
 

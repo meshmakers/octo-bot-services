@@ -275,6 +275,30 @@ internal sealed class JobsApiTestHost : IDisposable
     }
 
     /// <summary>
+    ///     Makes <paramref name="jobId" /> resolvable as a job that failed with <paramref name="exception" />: the state
+    ///     data is what Hangfire's <see cref="FailedState" /> stores for it, including <c>ExceptionDetails</c> with the
+    ///     inner exceptions.
+    /// </summary>
+    public void SeedFailedJob(string jobId, Job job, Exception exception)
+    {
+        _jobStorage.GetJobDetails(jobId).Returns(new JobDetailsDto
+        {
+            Job = job,
+            CreatedAt = DateTime.UtcNow,
+            History =
+            [
+                new StateHistoryDto
+                {
+                    StateName = FailedState.StateName,
+                    CreatedAt = DateTime.UtcNow,
+                    Reason = "An exception occurred during performance of the job.",
+                    Data = new FailedState(exception).SerializeData()
+                }
+            ]
+        });
+    }
+
+    /// <summary>
     ///     Makes <paramref name="jobId" /> resolvable as a job whose stored invocation could not be
     ///     deserialized — Hangfire's monitoring API answers such a job with a <c>null</c>
     ///     <see cref="JobDetailsDto.Job" />.

@@ -418,7 +418,7 @@ public class DumpRepositoryArchiveDataTests
                     _ => throw new InvalidOperationException("CrateDB unreachable"));
 
             await Assert.That(async () => await CreateJob().Run("tenant-1", true, null))
-                .Throws<InvalidOperationException>();
+                .Throws<JobFailedException>().WithMessage("Dump failed: internal error, see the service log");
 
             _repository.DidNotReceive().ExportRowsAsync(Arg.Any<OctoObjectId>(), Arg.Any<TimeWindow?>(),
                 Arg.Any<CancellationToken>());

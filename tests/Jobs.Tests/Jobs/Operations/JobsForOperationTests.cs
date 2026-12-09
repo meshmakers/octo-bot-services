@@ -103,6 +103,26 @@ public class JobsForOperationTests
     }
 
     [Test]
+    public async Task AbuseCase5_RestoreGateErrorNamingTheDatabaseHost_ErrorIsTheInternalErrorAndTheLogKeepsIt()
+    {
+        var timeout = new TimeoutException("A timeout occurred after 30000ms. EndPoint: db-host.example:27017");
+        _gate.IsOperationOpenAsync(Tenant, OperationId, Arg.Any<CancellationToken>())
+            .Returns<Task<bool>>(_ => throw timeout);
+        var logger = Substitute.For<ILogger<RestoreRepositoryJob>>();
+        var context = RestoreContext();
+
+        var error = await Assert.That(async () => await new RestoreRepositoryJob(logger, _systemContext,
+                Substitute.For<IBackupFileStorageService>(), operationGate: _gate)
+            .RunForOperation(Tenant, "db1", "upload-1", null, false, OperationId, context.Context, null))
+            .Throws<JobFailedException>();
+
+        await Assert.That(error!.Message).IsEqualTo("Restore failed: internal error, see the service log");
+        await Assert.That(logger.ReceivedCalls().Any(c =>
+            c.GetMethodInfo().Name == nameof(ILogger.Log) && (LogLevel)c.GetArguments()[0]! == LogLevel.Error &&
+            ReferenceEquals(c.GetArguments()[3], timeout))).IsTrue();
+    }
+
+    [Test]
     public async Task Restore_FirstStart_ReportsProgressAndWritesTheSummary()
     {
         _gate.IsOperationOpenAsync(Tenant, OperationId, Arg.Any<CancellationToken>()).Returns(true);
