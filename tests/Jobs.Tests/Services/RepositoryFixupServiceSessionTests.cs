@@ -54,7 +54,10 @@ public class RepositoryFixupServiceSessionTests
         systemContext.FindTenantContextAsync(TenantId).Returns(tenantContext);
 
         var ops = Substitute.For<IRepositoryOpsService>();
-        var service = new RepositoryFixupService(NullLogger<RepositoryFixupService>.Instance, systemContext, ops);
+        var fixupScriptsSwitch = Substitute.For<IFixupScriptsSwitch>();
+        fixupScriptsSwitch.IsEnabled.Returns(true);
+        var service = new RepositoryFixupService(NullLogger<RepositoryFixupService>.Instance, systemContext, ops,
+            fixupScriptsSwitch);
         return new Setup(service, querySession, scriptSession, ops, repository);
     }
 

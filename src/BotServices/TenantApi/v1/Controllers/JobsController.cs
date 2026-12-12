@@ -14,6 +14,7 @@ using Meshmakers.Octo.Runtime.Contracts.Secrets;
 using Meshmakers.Octo.Services.Infrastructure.Authorization;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using RepositoryUpdate.Services;
 
 namespace Meshmakers.Octo.Backend.BotServices.TenantApi.v1.Controllers;
 
@@ -108,9 +109,12 @@ public class JobsController : JobsControllerBase
 
     /// <summary>
     ///     Runs the fixup scripts for the tenant taken from the route. Needs the tenant role
-    ///     <c>TenantManagement</c> (AB#6848): the scripts repair tenant data, so scope alone is not enough.
+    ///     <c>TenantManagement</c>: the scripts repair tenant data, so scope alone is not enough.
+    ///     Refused with <c>400 FixupScriptsDisabled</c> while fixup scripts are switched off on this service
+    ///     (<c>Bot:FixupScripts:Enabled</c>, default off).
     /// </summary>
     /// <param name="tenantId">The tenant id, from the route.</param>
+    /// <param name="fixupScriptsSwitch">Whether fixup scripts may run on this service.</param>
     // POST: {tenantId}/v1/jobs/run-fixup-scripts
     [HttpPost]
     [Route("run-fixup-scripts")]
@@ -118,9 +122,10 @@ public class JobsController : JobsControllerBase
     [ProducesResponseType(typeof(JobResponseDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
-    public IActionResult RunFixupScripts([FromRoute] [Required] string tenantId)
+    public IActionResult RunFixupScripts([FromRoute] [Required] string tenantId,
+        [FromServices] IFixupScriptsSwitch fixupScriptsSwitch)
     {
-        return EnqueueRunFixupScripts(tenantId);
+        return EnqueueRunFixupScripts(tenantId, fixupScriptsSwitch);
     }
 
     /// <summary>

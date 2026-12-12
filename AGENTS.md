@@ -30,7 +30,7 @@ behaviour is documented in `README.md`.
 | `src/BotServices/HangfireSetup/**` | `docs/hangfire-mongo-connection.md` |
 | `src/Jobs/IndexUpgrade/**`, `tests/Jobs.Tests/IndexUpgrade/**`, `src/Jobs/Jobs/ImportModelJob.cs`, `src/BotServices/Consumers/TenantManagementConsumer.cs` | `docs/index-upgrade-rules.md` |
 | `src/BotServices/Methods/**`, `src/Jobs/Jobs/Operations/**`, `src/Jobs/Jobs/*Repository*.cs`, `src/Jobs/Jobs/ArchiveData/**` | `docs/repository-methods.md` |
-| `src/SystemBotCkModel/**`, `tests/Jobs.Tests/CkModels/**` | `docs/system-bot-ck-model.md` |
+| `src/SystemBotCkModel/**`, `tests/Jobs.Tests/CkModels/**`, `src/RepositoryUpdate/**` | `docs/system-bot-ck-model.md` |
 | `src/BotServices/Services/DefaultConfigurationCreatorService.cs` | `docs/tenant-setup-retry.md` |
 | `src/BotServices/Tus*.cs`, `src/BotServices/Services/ArtifactTusStore.cs`, `src/Jobs/Services/*SharedUploadStore.cs` | `docs/tus-uploads.md` |
 | `src/BotServices/Configuration/*Cors*.cs`, `src/BotServices/Configuration/Configure*Options.cs`, `src/BotServices/Program.cs` | `docs/web-host-security.md` |
@@ -65,7 +65,7 @@ dotnet test --project tests/Jobs.IntegrationTests/Jobs.IntegrationTests.csproj -
   secrets in docs and in new or changed code comments and test names; remove an existing one when you touch its line.
 - **Every entry point of a tenant-wide data job is gated by the tenant role `TenantManagement`, read from the caller's
   own token.** An HTTP route carries `BotServiceConstants.TenantJobManagementPolicy` (`TenantApi`
-  `JobsController.cs:117`, `:139`, `:169`, `:192`, `:217`, `:311`; `SystemApi` `JobsController.cs:133`), a CK method
+  `JobsController.cs:121`, `:144`, `:174`, `:197`, `:222`, `:316`; `SystemApi` `JobsController.cs:133`), a CK method
   declares `roles: [ TenantManagement ]` in its type (`types/tenantRepository.yaml` of `SystemBotCkModel`), which the
   method host checks (`BotMethodHost.cs:38`), a tus route goes through
   `TusUploadAuthorization.cs:29`; bus consumers have no gate of their own. Do not override the tenant gate defaults
@@ -76,7 +76,7 @@ dotnet test --project tests/Jobs.IntegrationTests/Jobs.IntegrationTests.csproj -
   command, refuses a request without one and opens its session through `ExportCallerContext.OpenSessionAsync`, never
   through the parameterless `GetSessionAsync()`; a service token is never the system. Exceptions: the dump (a
   whole-tenant backup by design), the import session, which stays a system session, and jobs without a requesting
-  user (aggregation, fixup: `AttributeValueAggregatorJob.cs:56`, `RepositoryFixupService.cs:28`, `:65`).
+  user (aggregation, fixup: `AttributeValueAggregatorJob.cs:56`, `RepositoryFixupService.cs:33`, `:80`).
   `docs/export-jobs.md`; enforced by `ExportCallerContextTests.cs:57` and `:84`,
   `ExportArtifactSubjectBindingTests.cs:18`.
 - **No `catch` aborts a repository transaction itself.** After a failed commit the abort throws and hides the cause;

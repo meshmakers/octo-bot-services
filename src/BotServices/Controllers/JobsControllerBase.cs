@@ -13,6 +13,7 @@ using Meshmakers.Octo.Communication.Contracts.DataTransferObjects.ApiErrors;
 using Meshmakers.Octo.Runtime.Contracts.Secrets;
 using Meshmakers.Octo.Services.ArtifactStorage;
 using Microsoft.AspNetCore.Mvc;
+using RepositoryUpdate.Services;
 
 namespace Meshmakers.Octo.Backend.BotServices.Controllers;
 
@@ -106,8 +107,20 @@ public abstract class JobsControllerBase : ControllerBase
     /// <summary>
     ///     Enqueues the fixup script run for <paramref name="tenantId" />.
     /// </summary>
-    protected IActionResult EnqueueRunFixupScripts(string tenantId)
+    /// <remarks>
+    ///     Refused with <c>400 FixupScriptsDisabled</c>, before anything is enqueued, while
+    ///     <paramref name="fixupScriptsSwitch" /> is off: a fixup script runs with the database account of this
+    ///     service, so the run is off unless the operator switched it on.
+    /// </remarks>
+    protected IActionResult EnqueueRunFixupScripts(string tenantId, IFixupScriptsSwitch fixupScriptsSwitch)
     {
+        if (!fixupScriptsSwitch.IsEnabled)
+        {
+            _logger.LogWarning("Fixup script run for tenant '{TenantId}' refused: fixup scripts are disabled", tenantId);
+            return BadRequest(new CodedBadRequestErrorDto(CodedBadRequestErrorDto.FixupScriptsDisabled,
+                $"Fixup scripts are disabled on this service ({FixupScriptsSwitch.ConfigurationKey} is not true)."));
+        }
+
         try
         {
             var id = _backgroundJobClient.Enqueue<IRunFixupJob>(job =>
