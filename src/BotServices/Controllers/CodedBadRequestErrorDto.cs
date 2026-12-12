@@ -15,6 +15,12 @@ public class CodedBadRequestErrorDto : ApiErrorDto
     public const string ConfirmationRequired = "ConfirmationRequired";
 
     /// <summary>
+    ///     Error code of a fixup script run while fixup scripts are switched off on this service
+    ///     (<c>Bot:FixupScripts:Enabled</c> is not <c>true</c>).
+    /// </summary>
+    public const string FixupScriptsDisabled = "FixupScriptsDisabled";
+
+    /// <summary>
     ///     Constructor
     /// </summary>
     /// <param name="code">The error code</param>

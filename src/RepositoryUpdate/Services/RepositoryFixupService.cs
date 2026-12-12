@@ -8,10 +8,15 @@ using Microsoft.Extensions.Logging;
 
 namespace RepositoryUpdate.Services;
 
+/// <summary>
+///     Runs the enabled, not yet applied fixup scripts of a tenant. The only code that hands a fixup script to the
+///     MongoDB shell; it runs nothing while <see cref="IFixupScriptsSwitch" /> is off.
+/// </summary>
 public class RepositoryFixupService(
     ILogger<RepositoryFixupService> logger,
     ISystemContext systemContext,
-    IRepositoryOpsService repositoryOpsService) : IRepositoryFixupService
+    IRepositoryOpsService repositoryOpsService,
+    IFixupScriptsSwitch fixupScriptsSwitch) : IRepositoryFixupService
 {
     public async Task FixupRepositoryAsync(string tenantId, CancellationToken? cancellationToken = null)
     {
@@ -35,6 +40,16 @@ public class RepositoryFixupService(
             .SortOrder(nameof(RtFixup.Order), SortOrders.Ascending);
         var resultSet = await tenantRepository.GetRtEntitiesByTypeAsync<RtFixup>(session, query);
         await session.CommitTransactionAsync();
+
+        // Fail closed: with the switch off no script runs and no fixup changes. Only the number of pending fixups is
+        // logged, never a script text.
+        if (!fixupScriptsSwitch.IsEnabled)
+        {
+            logger.LogWarning(
+                "Fixup scripts are disabled ({ConfigurationKey} is not true): {Count} pending fixups of tenant {TenantId} were not run",
+                FixupScriptsSwitch.ConfigurationKey, resultSet.TotalCount, tenantId);
+            return;
+        }
 
         logger.LogInformation("Found {Count} fixups to apply for tenant {TenantId}", resultSet.TotalCount, tenantId);
 

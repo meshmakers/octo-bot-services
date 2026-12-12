@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- AB#10868 Fix (breaking: fixup scripts are off by default): `RunFixupScripts` runs no fixup script unless the operator
+  sets `Bot:FixupScripts:Enabled` to `true` (environment `OCTO_BOT__FIXUPSCRIPTS__ENABLED`, chart value
+  `services.bot.fixupScripts.enabled`). A fixup script runs with the service's MongoDB admin account, so a `Fixup` written
+  by any principal allowed to write it could run with rights beyond its tenant on an administrator's routine run. While the
+  switch is off, `POST {tenantId}/v1/jobs/run-fixup-scripts` answers `400 FixupScriptsDisabled` and enqueues nothing (the
+  `TenantManagement` gate still answers first), and a fixup job that runs anyway (queued earlier) runs no script, changes
+  no fixup and logs only the number of pending fixups. Missing, empty or malformed values count as off. Docs:
+  `docs/system-bot-ck-model.md` ("Fixup scripts are off unless the operator switches them on"), README role table.
+  Tests: `FixupScriptsSwitchApiTests`, `RepositoryFixupServiceSwitchTests`.
+
 - AB#10656 Fix: a failed mongorestore or mongodump run no longer puts the command line, internal paths, the connection
   string or the database account into the job error (`errorMessage`): it names the step and the tool's own error text
   (`Restore failed in step mongorestore: …`), keeps the ClearCache warnings, and the full detail goes to the bot log.

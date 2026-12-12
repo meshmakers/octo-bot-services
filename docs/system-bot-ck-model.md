@@ -1,6 +1,6 @@
 ---
-description: System.Bot model: ckLanguage 2 decisions, semver rows, minEngineVersion, and automatic publishing from main.
-applies_to: src/SystemBotCkModel/**, tests/Jobs.Tests/CkModels/**
+description: System.Bot model: ckLanguage 2 decisions, semver rows, minEngineVersion, automatic publishing from main, and the fixup scripts switch.
+applies_to: src/SystemBotCkModel/**, tests/Jobs.Tests/CkModels/**, src/RepositoryUpdate/**
 ---
 
 # The System.Bot CK model
@@ -32,6 +32,31 @@ applies_to: src/SystemBotCkModel/**, tests/Jobs.Tests/CkModels/**
   `derivable: Any` on both types, no tightened attribute) and `Jobs.IntegrationTests/SystemBotCkLanguage2PersistenceTests`
   (Docker: import into a tenant, re-import of the same version succeeds, the CK cache rebuilt from MongoDB still has
   `derivable: Any`; `ExportEngineFixture` registers the embedded System.Bot model for it).
+
+## Fixup scripts are off unless the operator switches them on
+
+A `Fixup` entity holds a MongoDB shell script. `RunFixupScripts` (`POST {tenantId}/v1/jobs/run-fixup-scripts`) runs every
+fixup with `Enabled = true` and `IsApplied = false` of the tenant through `mongosh`, with the **MongoDB admin account of
+this service**. Whoever may write a `Fixup` can therefore plant a script that a tenant administrator's routine run executes
+with rights beyond the tenant. Until fixups are confined to a tenant database account and to scripts an administrator
+approved, the run is behind a switch:
+
+- **`Bot:FixupScripts:Enabled`** (environment `OCTO_BOT__FIXUPSCRIPTS__ENABLED`, chart value
+  `services.bot.fixupScripts.enabled` of `octo-helm-core`), **default off**. It is on only when the value is exactly
+  `true` (any casing, white space ignored); a missing key, an empty value, `1`, `yes` or a typo leave it off
+  (`FixupScriptsSwitch`, read from the configuration on every call).
+- **While it is off** the route answers `400` with the error code `FixupScriptsDisabled` (`statusDescription`) and
+  enqueues nothing. The role gate answers first: a caller without `TenantManagement` still gets `403`.
+- **A fixup job that runs anyway** (queued before the switch was turned off) runs no script either:
+  `RepositoryFixupService`, the only code that hands a fixup script to `mongosh`, reads the switch after it counted the
+  pending fixups, logs a warning with that count (never a script text) and returns. No fixup changes (`IsApplied`,
+  `AppliedAt`, `Output` stay as they were).
+- **Switched on**, everything behaves as before.
+
+The switch does not change the CK model: `Fixup` entities can still be written and read. Tests:
+`tests/Jobs.Tests/Api/FixupScriptsSwitchApiTests` (route: off, missing and malformed values refused with nothing enqueued,
+role gate first, on enqueues the job) and `tests/Jobs.Tests/Services/RepositoryFixupServiceSwitchTests` (service: off and
+missing run no script and leave the fixup unchanged, on runs it, the fail-closed reading of the raw value).
 
 ## Publishing the system CK model: automatic from main
 
