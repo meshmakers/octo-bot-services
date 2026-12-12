@@ -22,11 +22,13 @@ using Microsoft.AspNetCore.Mvc.ApplicationParts;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NSubstitute;
 using NSubstitute.Core;
+using RepositoryUpdate.Services;
 using SystemJobsController = Meshmakers.Octo.Backend.BotServices.SystemApi.v1.Controllers.JobsController;
 using SystemSecretsController = Meshmakers.Octo.Backend.BotServices.SystemApi.v1.Controllers.SecretsController;
 using TenantJobsController = Meshmakers.Octo.Backend.BotServices.TenantApi.v1.Controllers.JobsController;
@@ -119,6 +121,24 @@ internal sealed class JobsApiTestHost : IDisposable
         await fixture.InitializeAsync(configure);
         return fixture;
     }
+
+    /// <summary>
+    ///     A host whose fixup scripts switch (<see cref="FixupScriptsSwitch.ConfigurationKey" />) has the raw value
+    ///     <paramref name="fixupScriptsEnabled" />; <c>null</c> leaves the key out of the configuration. The other
+    ///     factories switch fixup scripts on, so their gate tests reach the enqueue.
+    /// </summary>
+    public static async Task<JobsApiTestHost> StartWithFixupScriptsAsync(string? fixupScriptsEnabled)
+    {
+        var fixture = new JobsApiTestHost
+        {
+            Artifacts = new ArtifactTestEnvironment("k1"), _fixupScriptsEnabled = fixupScriptsEnabled
+        };
+        await fixture.InitializeAsync(null);
+        return fixture;
+    }
+
+    /// <summary>Raw value of the fixup scripts switch; <c>null</c> = key missing.</summary>
+    private string? _fixupScriptsEnabled = "true";
 
     /// <summary>
     ///     A host that plays one bot replica (AB#8736): its own process state (artifact store client, scratch
@@ -355,6 +375,13 @@ internal sealed class JobsApiTestHost : IDisposable
 
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
+        // The fixup scripts switch is read from the configuration like in Program.cs; a test that leaves the key out
+        // also removes any value another configuration source might carry.
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            [FixupScriptsSwitch.ConfigurationKey] = _fixupScriptsEnabled
+        });
+        builder.Services.AddSingleton<IFixupScriptsSwitch, FixupScriptsSwitch>();
         builder.Logging.ClearProviders();
 
         builder.Services.AddSingleton(_backgroundJobClient);

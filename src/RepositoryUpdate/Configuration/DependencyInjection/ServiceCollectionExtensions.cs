@@ -15,6 +15,7 @@ public static class ServiceCollectionExtensions
     public static IServiceCollection AddRepositoryUpdate(this IServiceCollection services)
     {
         services.AddTransient<IRepositoryFixupService, RepositoryFixupService>();
+        services.AddSingleton<IFixupScriptsSwitch, FixupScriptsSwitch>();
 
         return services;
     }
