@@ -109,7 +109,7 @@ types:
         - { code: CK_SERVICE_MANAGED_MODEL, description: "The file holds a service-managed model (System, System.*); they are imported by the services only." }
         - { code: CK_UPGRADE_BLOCKED, description: "The import would break an installed model and forceBreakingUpdate is not set; the parameter details names the blockers, the parameters blockers and updateSet carry them as JSON with the members of the REST refusal." }
         - { code: CK_IMPORT_INVALID, description: "The file cannot be read as a construction kit model; the parameter message says why." }
-        - { code: CK_IMPORT_FAILED, description: "The import job failed; the parameter jobId names the job." }
+        - { code: CK_IMPORT_FAILED, description: "The import job failed; the parameter jobId names the job, the parameter message carries its exception message." }
         - { code: CK_IMPORT_INTERRUPTED, description: "The import job was interrupted (the bot service stopped while it ran) and is not started again." }
       authorization:
         roles: [ DataModelManagement ]
@@ -132,7 +132,7 @@ types:
         - { code: CK_UPGRADE_BLOCKED, description: "The set would break an installed model and forceBreakingUpdate is not set; the parameter details names the blockers, the parameters blockers and updateSet carry them as JSON with the members of the REST refusal." }
         - { code: CK_CATALOG_MODEL_NOT_FOUND, description: "A model is not in the catalog; the parameter message names it." }
         - { code: CK_IMPORT_INVALID, description: "The request is not valid (no catalog name, no model id, unreadable catalog entry); the parameter message says why." }
-        - { code: CK_IMPORT_FAILED, description: "The import job failed; the parameter jobId names the job." }
+        - { code: CK_IMPORT_FAILED, description: "The import job failed; the parameter jobId names the job, the parameter message carries its exception message." }
         - { code: CK_IMPORT_INTERRUPTED, description: "The import job was interrupted (the bot service stopped while it ran) and is not started again." }
       authorization:
         roles: [ DataModelManagement ]
@@ -151,7 +151,7 @@ types:
       errors:
         - { code: UPLOAD_NOT_FOUND, description: "No complete, non-empty upload with this id exists for the tenant; the parameter reason says which." }
         - { code: CALLER_IDENTITY_REQUIRED, description: "The caller has no subject (a client-credentials token); runtime data is imported on behalf of a person only." }
-        - { code: RT_IMPORT_FAILED, description: "The import job failed; the parameter jobId names the job." }
+        - { code: RT_IMPORT_FAILED, description: "The import job failed; the parameter jobId names the job, the parameter message carries its exception message." }
         - { code: RT_IMPORT_INTERRUPTED, description: "The import job was interrupted (the bot service stopped while it ran) and is not started again; rows read before may be written." }
       authorization:
         roles: [ DataModelManagement, TenantManagement ]

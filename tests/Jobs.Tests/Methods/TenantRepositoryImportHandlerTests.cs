@@ -352,6 +352,42 @@ public class TenantRepositoryImportHandlerTests
         await Assert.That(outcome.Failure.Parameters["jobId"]).IsEqualTo(JobId);
     }
 
+    [Test]
+    public async Task ImportCk_Work_FailedJob_CarriesTheJobExceptionMessageAsTheRestJobStatusDoes()
+    {
+        // Lane stack AB#10950: a model compiled against an older System failed in the job; the method only said
+        // "CK_IMPORT_FAILED (jobId=...)" while the REST job status names the cause.
+        StagedUpload();
+        PreCheckAnswers(CkImportPreCheckResponse.Accept(["judged-1"], ["Basic-2.4.0"]));
+        _storage.FailedExceptionType = "Meshmakers.Octo.ConstructionKit.Contracts.ModelValidationException";
+        _storage.FailedExceptionMessage =
+            "Model 'Basic-2.4.0' was compiled against 'System-2.5.0' but 'System-2.11.0' is installed.";
+        _storage.States.Enqueue("Deleted");
+
+        var outcome = await CkHandler().RunAsync(Tenant, UploadId, "model.zip", false, "user-1", null, null,
+            _progress, CancellationToken.None);
+
+        await Assert.That(outcome.Failure!.Code).IsEqualTo(TenantRepositoryImportErrors.CkImportFailed);
+        await Assert.That(outcome.Failure.Parameters["jobId"]).IsEqualTo(JobId);
+        await Assert.That(outcome.Failure.Parameters[BotJobMethodErrors.MessageParameter])
+            .IsEqualTo(_storage.FailedExceptionMessage);
+    }
+
+    [Test]
+    public async Task ImportCk_Work_FailedJob_CutsAVeryLongExceptionMessage()
+    {
+        StagedUpload();
+        PreCheckAnswers(CkImportPreCheckResponse.Accept(["judged-1"], ["Basic-2.4.0"]));
+        _storage.FailedExceptionMessage = new string('x', BotJobMethodErrors.MaxMessageLength + 50);
+        _storage.States.Enqueue("Failed");
+
+        var outcome = await CkHandler().RunAsync(Tenant, UploadId, "model.zip", false, "user-1", null, null,
+            _progress, CancellationToken.None);
+
+        await Assert.That(outcome.Failure!.Parameters[BotJobMethodErrors.MessageParameter].Length)
+            .IsEqualTo(BotJobMethodErrors.MaxMessageLength);
+    }
+
     // ---- ImportFromCatalog-1 ----
 
     [Test]

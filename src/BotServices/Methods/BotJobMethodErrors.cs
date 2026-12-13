@@ -1,3 +1,4 @@
+using Hangfire.Storage.Monitoring;
 using Meshmakers.Octo.Backend.BotServices.Services;
 
 namespace Meshmakers.Octo.Backend.BotServices.Methods;
@@ -10,6 +11,12 @@ public static class BotJobMethodErrors
 
     /// <summary>Error parameter naming the Hangfire job.</summary>
     public const string JobIdParameter = JobOperationRelay.JobIdParameter;
+
+    /// <summary>Error parameter with the exception message of a failed job (as the REST job status returns it).</summary>
+    public const string MessageParameter = "message";
+
+    /// <summary>Longest <see cref="MessageParameter" /> value; a longer exception message is cut.</summary>
+    internal const int MaxMessageLength = 2000;
 
     /// <summary>Error parameter with a reason the caller can act on.</summary>
     public const string ReasonParameter = "reason";
@@ -41,14 +48,37 @@ public static class BotJobMethodErrors
             _ => UploadMissingReason
         });
 
-    /// <summary>The parameters of a failed or interrupted job: the job id and, when known, a reason.</summary>
+    /// <summary>
+    ///     The parameters of a failed or interrupted job: the job id and, when known, a reason or the job's exception
+    ///     message.
+    /// </summary>
     internal static (string Name, string Value)[] FailureParameters(JobOperationEnd end, string jobId) =>
         end.Kind switch
         {
             JobOperationEndKind.LockTimeout => [(JobIdParameter, jobId), (ReasonParameter, AnotherJobRunningReason)],
             JobOperationEndKind.Missing => [(JobIdParameter, jobId), (ReasonParameter, JobMissingReason)],
+            JobOperationEndKind.Failed when JobFailureMessage(end.Details) is { } message =>
+                [(JobIdParameter, jobId), (MessageParameter, message)],
             _ => [(JobIdParameter, jobId)]
         };
+
+    /// <summary>
+    ///     The exception message of the job's latest <c>Failed</c> state, cut to <see cref="MaxMessageLength" />;
+    ///     <c>null</c> when there is none. The REST job status (<c>{tenantId}/v1/Jobs/{id}</c>) returns the same text
+    ///     to the same caller, so the method path tells as much as the REST path (AB#10950).
+    /// </summary>
+    internal static string? JobFailureMessage(JobDetailsDto? details)
+    {
+        var failed = details?.History?.FirstOrDefault(h =>
+            h.StateName == "Failed" && h.Data != null && h.Data.ContainsKey("ExceptionMessage"));
+        if (failed == null || !failed.Data.TryGetValue("ExceptionMessage", out var message) ||
+            string.IsNullOrWhiteSpace(message))
+        {
+            return null;
+        }
+
+        return message.Length <= MaxMessageLength ? message : message[..MaxMessageLength];
+    }
 }
 
 /// <summary>

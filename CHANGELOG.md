@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- AB#10950 Fix: a failed job of a job method (`CK_IMPORT_FAILED`, `RT_IMPORT_FAILED`, `RESTORE_FAILED`,
+  `ARCHIVE_*_FAILED`) carries the error parameter `message` with the job's exception message (at most 2000 characters),
+  as the REST job status returns it; before, the method only named the job id. Found on the lane stack (a model compiled
+  against an older System). Tests: `ImportCk_Work_FailedJob_*`.
 - AB#10950 Fix: the tus endpoint `{tenantId}/v1/tus-upload` accepts the model file upload of `ImportCk-1` / `ImportRt-1`
   (metadata `fileName`, as the SDK sends it); before, it refused every upload without `databaseName` or `archiveRtId` with
   400, so the import methods could not get a `tusFileId`. Found on the lane stack. Tests: `TusUploadMetadataTests`.

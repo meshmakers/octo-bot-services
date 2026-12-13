@@ -122,7 +122,10 @@ the operation ended imports nothing), and the job clears its cache streams whate
   the caller as REST passes it: `sub`, roles, the token's `client_id`, principal kind `Client` for a delegated token
   (`CkMethodPrincipal.IsDelegated`) and `Interactive` otherwise (AB#8705). Result `RtImportResult` (`jobId`).
 - Failed or interrupted jobs: `CK_IMPORT_FAILED` / `CK_IMPORT_INTERRUPTED`, `RT_IMPORT_FAILED` / `RT_IMPORT_INTERRUPTED`, with
-  the parameter `jobId` (and `reason` as for the other job methods).
+  the parameter `jobId` (and `reason` as for the other job methods). A failed job also carries `message`: the exception
+  message of its `Failed` state (at most 2000 characters), the text the REST job status `{tenantId}/v1/Jobs/{id}` returns
+  to the same caller, e.g. "Model 'Basic-2.4.0' was compiled against 'System-2.5.0' but 'System-2.11.0' is installed".
+  `BotJobMethodErrors.FailureParameters` adds it for every job method (`RESTORE_FAILED`, `ARCHIVE_*_FAILED` too).
 - The asset repository side (the shared pre-check service and its consumer) follows in the same Feature; until it runs, the CK
   methods end with `CK_IMPORT_FAILED` `reason=pre-check-unavailable` and queue nothing.
 - Tests: `TenantRepositoryImportHandlerTests` (abuse cases 2, 5-8 of AB#10950), `ImportModelJobForOperationTests`.

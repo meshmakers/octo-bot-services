@@ -36,6 +36,7 @@ internal sealed class GenericFakeJobStorage : IJobStorageAccessor
     public string? Outcome { get; set; }
     public string? ResultJson { get; set; }
     public string? FailedExceptionType { get; set; }
+    public string? FailedExceptionMessage { get; set; }
     public bool Vanished { get; set; }
 
     public JobDetailsDto? GetJobDetails(string jobId)
@@ -67,13 +68,20 @@ internal sealed class GenericFakeJobStorage : IJobStorageAccessor
         {
             new() { StateName = state, CreatedAt = DateTime.UtcNow, Data = new Dictionary<string, string>() }
         };
-        if (FailedExceptionType != null)
+        if (FailedExceptionType != null || FailedExceptionMessage != null)
         {
-            history.Add(new StateHistoryDto
+            var data = new Dictionary<string, string>();
+            if (FailedExceptionType != null)
             {
-                StateName = "Failed", CreatedAt = DateTime.UtcNow,
-                Data = new Dictionary<string, string> { ["ExceptionType"] = FailedExceptionType }
-            });
+                data["ExceptionType"] = FailedExceptionType;
+            }
+
+            if (FailedExceptionMessage != null)
+            {
+                data["ExceptionMessage"] = FailedExceptionMessage;
+            }
+
+            history.Add(new StateHistoryDto { StateName = "Failed", CreatedAt = DateTime.UtcNow, Data = data });
         }
 
         return new JobDetailsDto { Properties = properties, History = history };
