@@ -262,7 +262,7 @@ public sealed class TenantRepositoryImportCkHandler(
         var callerDescription = TenantRepositoryImportErrors.DescribeCaller(context.CallerPrincipal);
 
         var problem = await StagedUploadCheck.CheckAsync(sharedUploads, backupFileStorage, tenantId, tusFileId,
-            cancellationToken);
+            StagedUploadPurpose.ModelImport, cancellationToken, UploadPurposeMetadata.CkImportMaxBytes);
         if (problem != StagedUploadProblem.None)
         {
             return CkMethodOutcome<TenantRepositoryImportCkResult>.Fail(BotJobMethodErrors.UploadNotFound,
@@ -464,7 +464,7 @@ public sealed class TenantRepositoryImportRtHandler(
         var caller = RtImportCaller.From(principal);
 
         var problem = await StagedUploadCheck.CheckAsync(sharedUploads, backupFileStorage, tenantId, tusFileId,
-            cancellationToken);
+            StagedUploadPurpose.ModelImport, cancellationToken, UploadPurposeMetadata.RtImportMaxBytes);
         if (problem != StagedUploadProblem.None)
         {
             return CkMethodOutcome<TenantRepositoryImportRtResult>.Fail(BotJobMethodErrors.UploadNotFound,

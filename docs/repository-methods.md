@@ -99,7 +99,11 @@ the operation ended imports nothing), and the job clears its cache streams whate
 `src/BotServices/Methods/TenantRepositoryImportHandlers.cs`.
 
 - **Synchronous part** (`HandleAsync`): `ImportCk-1` and `ImportRt-1` check the upload (`StagedUploadCheck`, the store key carries
-  the tenant: an upload of another tenant is not found) and answer `UPLOAD_NOT_FOUND` at once; `ImportRt-1` refuses a caller
+  the tenant: an upload of another tenant is not found) and answer `UPLOAD_NOT_FOUND` at once, with `reason=too-large` above
+  30,000,000 bytes (`ImportCk-1`) or 300,000,000 bytes (`ImportRt-1`), the limits of the REST imports, before anything is
+  copied. The upload itself (`{tenantId}/v1/tus-upload`) admits `DataModelManagement` or `TenantManagement`, as the REST
+  imports; a caller with only `DataModelManagement` can create only a model upload (`fileName`, no `databaseName` /
+  `archiveRtId`), and the restore and archive import never read a model upload (`StagedUploadPurpose.TenantData`). `ImportRt-1` refuses a caller
   without `sub` with `CALLER_IDENTITY_REQUIRED` (the role `DataModelManagement` or `TenantManagement` is always enforced by
   the method authorization, whatever the REST writer-rule mode). `ImportFromCatalog-1` validates `catalogName` and `modelIds`.
 - **Work, CK** (`ImportCk-1`, `ImportFromCatalog-1`): `ImportCk-1` copies the upload (`MethodUploadCopy`: staged file, shared

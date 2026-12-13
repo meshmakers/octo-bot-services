@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- AB#10950 Fix: the tus endpoint admits callers with `DataModelManagement` (without `TenantManagement`) for the model
+  upload of `ImportCk-1` / `ImportRt-1`, as the REST `ImportCk` / `ImportRt` admit them; before, such a caller got 403
+  on the upload (and so on the CLI and MCP imports). Such a caller can only create a model upload (metadata `fileName`
+  without `databaseName`/`archiveRtId`, at most 300,000,000 bytes); the restore and the archive import refuse a model
+  upload as their input (`StagedUploadPurpose.TenantData`, answered as not found). Tests: `UploadCreation_PerRoleAndFlow`,
+  `ModelOnlyUpload_IsRefusedAsTenantData_AndAcceptedAsModelImport`.
+- AB#10950 New: `ImportCk-1` refuses an upload above 30,000,000 bytes and `ImportRt-1` one above 300,000,000 bytes with
+  `UPLOAD_NOT_FOUND` reason `too-large`, before anything is copied (REST parity: the Kestrel limit of `ImportCk`, the
+  `RequestSizeLimit` of `ImportRt`).
+- AB#10950 Test: the declared roles of `ImportCk-1`, `ImportFromCatalog-1` and `ImportRt-1` allow and refuse user and
+  service tokens through `CkMethodAuthorizationEvaluator` (`ImportMethods_TheEvaluatorAllowsExactlyTheDeclaredRoles_*`).
 - AB#10950 Fix: a failed job of a job method (`CK_IMPORT_FAILED`, `RT_IMPORT_FAILED`, `RESTORE_FAILED`,
   `ARCHIVE_*_FAILED`) carries the error parameter `message` with the job's exception message (at most 2000 characters),
   as the REST job status returns it; before, the method only named the job id. Found on the lane stack (a model compiled

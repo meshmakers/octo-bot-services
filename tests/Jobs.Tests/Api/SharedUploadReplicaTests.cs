@@ -165,6 +165,54 @@ public class SharedUploadReplicaTests
         await Assert.That(objects).IsEqualTo(0);
     }
 
+    /// <summary>
+    ///     AB#10950 (criterion 2): the tus endpoint admits the model upload of ImportCk-1 / ImportRt-1 exactly for the
+    ///     callers the REST imports admit (DataModelManagement or TenantManagement, user or service token); a caller with
+    ///     only DataModelManagement cannot create a restore or archive import upload, and a caller with neither role
+    ///     cannot upload at all.
+    /// </summary>
+    [Test]
+    [Arguments("user", "DataModelManagement", "fileName", HttpStatusCode.Created)]
+    [Arguments("service", "DataModelManagement", "fileName", HttpStatusCode.Created)]
+    [Arguments("user", "TenantManagement", "fileName", HttpStatusCode.Created)]
+    [Arguments("user", "DataModelManagement", "archiveRtId", HttpStatusCode.Forbidden)]
+    [Arguments("service", "DataModelManagement", "databaseName", HttpStatusCode.Forbidden)]
+    [Arguments("user", "TenantManagement", "databaseName", HttpStatusCode.Created)]
+    [Arguments("user", "UserManagement", "fileName", HttpStatusCode.Forbidden)]
+    [Arguments("service", "UserManagement", "fileName", HttpStatusCode.Forbidden)]
+    public async Task UploadCreation_PerRoleAndFlow(string kind, string role, string flowKey, HttpStatusCode expected)
+    {
+        using var artifacts = new ArtifactTestEnvironment("k1");
+        using var replicaA = await JobsApiTestHost.StartReplicaAsync(artifacts, "a");
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/{Child}/v1/tus-upload");
+        request.Headers.Add("Tus-Resumable", "1.0.0");
+        request.Headers.Add("Upload-Length", "10");
+        request.Headers.Add("Upload-Metadata", $"{flowKey} {Base64("model.yaml")}");
+        request.Content = new ByteArrayContent([]);
+        var token = kind == "user" ? JobsApiTestHost.UserTokenWithRoles(Child, role) : $"service:{Child}|{role}";
+
+        var response = await replicaA.SendAsync(request, token);
+
+        await Assert.That(response.StatusCode).IsEqualTo(expected);
+    }
+
+    [Test]
+    public async Task ModelUpload_AboveTheRtImportLimit_IsRefusedAtCreation()
+    {
+        using var artifacts = new ArtifactTestEnvironment("k1");
+        using var replicaA = await JobsApiTestHost.StartReplicaAsync(artifacts, "a");
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/{Child}/v1/tus-upload");
+        request.Headers.Add("Tus-Resumable", "1.0.0");
+        request.Headers.Add("Upload-Length", "300000001");
+        request.Headers.Add("Upload-Metadata", $"fileName {Base64("big.json")}");
+        request.Content = new ByteArrayContent([]);
+
+        var response = await replicaA.SendAsync(request,
+            JobsApiTestHost.UserTokenWithRoles(Child, "DataModelManagement"));
+
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.RequestEntityTooLarge);
+    }
+
     private static async Task<string> CreateUploadAsync(JobsApiTestHost host, string token, long length,
         string kind = "archiveRtId")
     {

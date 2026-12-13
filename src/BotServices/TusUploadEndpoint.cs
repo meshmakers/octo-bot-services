@@ -26,9 +26,40 @@ public static class TusUploadEndpoint
     internal static string? MissingPurposeError(IEnumerable<string> metadataKeys)
     {
         var keys = metadataKeys as ICollection<string> ?? metadataKeys.ToList();
-        return keys.Contains("databaseName") || keys.Contains("archiveRtId") || keys.Contains("fileName")
+        return keys.Contains(UploadPurposeMetadata.DatabaseNameKey) || keys.Contains(UploadPurposeMetadata.ArchiveRtIdKey) ||
+               keys.Contains(UploadPurposeMetadata.FileNameKey)
             ? null
             : "Metadata must include 'databaseName' (restore), 'archiveRtId' (archive data import) or 'fileName' (CK/RT model import)";
+    }
+
+    /// <summary>
+    ///     Checks that the caller may create an upload for the flow its metadata names (AB#10950): a restore or archive
+    ///     import upload needs <c>TenantManagement</c>; a model upload (<c>fileName</c> only) is open to every caller the
+    ///     endpoint admits (<c>DataModelManagement</c> or <c>TenantManagement</c>) and holds at most
+    ///     <see cref="UploadPurposeMetadata.RtImportMaxBytes" /> bytes, the largest file a model import reads.
+    /// </summary>
+    /// <param name="metadataKeys">The metadata keys of the creation request.</param>
+    /// <param name="uploadLength">The declared upload length (negative when deferred).</param>
+    /// <param name="mayUploadTenantData">Whether the caller holds <c>TenantManagement</c>.</param>
+    /// <returns>The status and text of the refusal, or <c>null</c> when the upload may be created.</returns>
+    internal static (System.Net.HttpStatusCode Status, string Message)? FlowRefusal(IEnumerable<string> metadataKeys,
+        long uploadLength, bool mayUploadTenantData)
+    {
+        if (UploadPurposeMetadata.IsTenantDataUpload(metadataKeys))
+        {
+            return mayUploadTenantData
+                ? null
+                : (System.Net.HttpStatusCode.Forbidden,
+                    "A restore or archive data import upload needs the tenant role TenantManagement.");
+        }
+
+        if (uploadLength < 0 || uploadLength > UploadPurposeMetadata.RtImportMaxBytes)
+        {
+            return (System.Net.HttpStatusCode.RequestEntityTooLarge,
+                $"A model upload must declare its length and hold at most {UploadPurposeMetadata.RtImportMaxBytes} bytes.");
+        }
+
+        return null;
     }
 
     /// <summary>The route template of the endpoint.</summary>
@@ -92,8 +123,9 @@ public static class TusUploadEndpoint
                         return;
                     }
 
-                    // Require the OctoApiFullAccess scope for write operations and (AB#4497) the tenant role
-                    // TenantManagement of the caller, like the restore / import routes this upload feeds.
+                    // Require the OctoApiFullAccess scope for write operations and (AB#4497, AB#10950) the tenant role
+                    // TenantManagement or DataModelManagement of the caller, like the restore / import routes this
+                    // upload feeds; OnBeforeCreateAsync narrows a DataModelManagement-only caller to model uploads.
                     if (!TusUploadAuthorization.MayUpload(ctx.HttpContext.User))
                     {
                         ctx.FailRequest(System.Net.HttpStatusCode.Forbidden);
@@ -106,6 +138,14 @@ public static class TusUploadEndpoint
                     if (purposeError != null)
                     {
                         ctx.FailRequest(purposeError);
+                        return;
+                    }
+
+                    var refusal = FlowRefusal(metadata.Keys, ctx.UploadLength,
+                        TusUploadAuthorization.MayUploadTenantData(ctx.HttpContext.User));
+                    if (refusal is { } flowRefusal)
+                    {
+                        ctx.FailRequest(flowRefusal.Status, flowRefusal.Message);
                         return;
                     }
 

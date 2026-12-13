@@ -74,7 +74,7 @@ public sealed class TenantRepositoryRestoreHandler(
         var clientId = context.CallerPrincipal?.ClientId;
 
         var problem = await StagedUploadCheck.CheckAsync(sharedUploads, backupFileStorage, tenantId, tusFileId,
-            cancellationToken);
+            StagedUploadPurpose.TenantData, cancellationToken);
         if (problem != StagedUploadProblem.None)
         {
             return CkMethodOutcome<TenantRepositoryRestoreResult>.Fail(BotJobMethodErrors.UploadNotFound,

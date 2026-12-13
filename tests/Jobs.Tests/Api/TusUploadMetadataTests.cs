@@ -33,4 +33,33 @@ public class TusUploadMetadataTests
         await Assert.That(error).IsNotNull();
         await Assert.That(error!).Contains("fileName");
     }
+
+    /// <summary>AB#10950: a DataModelManagement-only caller creates model uploads, never restore or archive uploads.</summary>
+    [Test]
+    [Arguments("databaseName")]
+    [Arguments("archiveRtId")]
+    public async Task TenantDataUpload_WithoutTenantManagement_IsForbidden_WithIt_IsAccepted(string key)
+    {
+        var refusal = TusUploadEndpoint.FlowRefusal([key, "fileName"], 10, mayUploadTenantData: false);
+
+        await Assert.That(refusal).IsNotNull();
+        await Assert.That(refusal!.Value.Status).IsEqualTo(System.Net.HttpStatusCode.Forbidden);
+        await Assert.That(TusUploadEndpoint.FlowRefusal([key], 10, mayUploadTenantData: true)).IsNull();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ModelUpload_IsAcceptedForEveryAdmittedCaller_UpToTheRtImportLimit(bool mayUploadTenantData)
+    {
+        await Assert.That(TusUploadEndpoint.FlowRefusal(["fileName", "tenantId"],
+            Meshmakers.Octo.Backend.Jobs.Services.UploadPurposeMetadata.RtImportMaxBytes, mayUploadTenantData)).IsNull();
+
+        var tooLarge = TusUploadEndpoint.FlowRefusal(["fileName"],
+            Meshmakers.Octo.Backend.Jobs.Services.UploadPurposeMetadata.RtImportMaxBytes + 1, mayUploadTenantData);
+        var deferred = TusUploadEndpoint.FlowRefusal(["fileName"], -1, mayUploadTenantData);
+
+        await Assert.That(tooLarge!.Value.Status).IsEqualTo(System.Net.HttpStatusCode.RequestEntityTooLarge);
+        await Assert.That(deferred!.Value.Status).IsEqualTo(System.Net.HttpStatusCode.RequestEntityTooLarge);
+    }
 }

@@ -15,7 +15,33 @@ public enum StagedUploadProblem
     Incomplete,
 
     /// <summary>The upload is empty (0 bytes).</summary>
-    Empty
+    Empty,
+
+    /// <summary>
+    ///     The upload was created for another flow: a CK/RT model upload (metadata <c>fileName</c> only, AB#10950) read
+    ///     as restore or archive import input. Answered like <see cref="NotFound" /> (no oracle for other flows' ids).
+    /// </summary>
+    WrongPurpose,
+
+    /// <summary>The upload is larger than the consuming flow accepts (AB#10950: REST parity of the model imports).</summary>
+    TooLarge
+}
+
+/// <summary>Which flow reads an upload (AB#10950).</summary>
+public enum StagedUploadPurpose
+{
+    /// <summary>
+    ///     A CK or RT model import (<c>ImportCk-1</c>, <c>ImportRt-1</c>). Every upload of the tenant qualifies; callers
+    ///     with <c>DataModelManagement</c> but without <c>TenantManagement</c> can only create such uploads.
+    /// </summary>
+    ModelImport,
+
+    /// <summary>
+    ///     A restore or an archive data import (tenant data, <c>TenantManagement</c>). An upload created for a model import
+    ///     only (tus metadata without <c>databaseName</c> and <c>archiveRtId</c>) does not qualify, so a caller with only
+    ///     <c>DataModelManagement</c> cannot plant restore input.
+    /// </summary>
+    TenantData
 }
 
 /// <summary>
@@ -28,9 +54,13 @@ public enum StagedUploadProblem
 /// </summary>
 public static class StagedUploadCheck
 {
-    /// <summary>Checks the upload <paramref name="tusFileId" /> of <paramref name="tenantId" />.</summary>
+    /// <summary>
+    ///     Checks the upload <paramref name="tusFileId" /> of <paramref name="tenantId" /> for <paramref name="purpose" />,
+    ///     and that it holds at most <paramref name="maxBytes" /> bytes, without copying it.
+    /// </summary>
     public static async Task<StagedUploadProblem> CheckAsync(ISharedUploadStore sharedUploads,
-        IBackupFileStorageService backupFileStorage, string tenantId, string tusFileId, CancellationToken ct)
+        IBackupFileStorageService backupFileStorage, string tenantId, string tusFileId, StagedUploadPurpose purpose,
+        CancellationToken ct, long maxBytes = long.MaxValue)
     {
         var staged = await sharedUploads.FindStagedAsync(tenantId, tusFileId, ct);
         long size;
@@ -40,6 +70,11 @@ public static class StagedUploadCheck
         }
         else if (await sharedUploads.GetAsync(tenantId, tusFileId, ct) is { } upload)
         {
+            if (purpose == StagedUploadPurpose.TenantData && !UploadPurposeMetadata.IsTenantDataUpload(upload.Metadata))
+            {
+                return StagedUploadProblem.WrongPurpose;
+            }
+
             if (!await sharedUploads.IsCompleteAsync(tenantId, tusFileId, ct))
             {
                 return StagedUploadProblem.Incomplete;
@@ -67,6 +102,11 @@ public static class StagedUploadCheck
             size = new FileInfo(filePath).Length;
         }
 
-        return size == 0 ? StagedUploadProblem.Empty : StagedUploadProblem.None;
+        if (size == 0)
+        {
+            return StagedUploadProblem.Empty;
+        }
+
+        return size > maxBytes ? StagedUploadProblem.TooLarge : StagedUploadProblem.None;
     }
 }

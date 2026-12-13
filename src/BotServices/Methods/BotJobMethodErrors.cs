@@ -31,6 +31,12 @@ public static class BotJobMethodErrors
     public const string UploadEmptyReason = "empty";
 
     /// <summary>
+    ///     <see cref="ReasonParameter" /> of <see cref="UploadNotFound" />: the upload is larger than the import accepts
+    ///     (ImportCk-1 30,000,000 bytes, ImportRt-1 300,000,000 bytes, as the REST imports; AB#10950).
+    /// </summary>
+    public const string UploadTooLargeReason = "too-large";
+
+    /// <summary>
     ///     <see cref="ReasonParameter" /> of a failed job: it did not start because another job of the same kind held the
     ///     lock for longer than the lock timeout (10 min); try again later.
     /// </summary>
@@ -45,6 +51,7 @@ public static class BotJobMethodErrors
         {
             StagedUploadProblem.Incomplete => UploadIncompleteReason,
             StagedUploadProblem.Empty => UploadEmptyReason,
+            StagedUploadProblem.TooLarge => UploadTooLargeReason,
             _ => UploadMissingReason
         });
 

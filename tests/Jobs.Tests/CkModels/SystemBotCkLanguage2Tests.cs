@@ -199,6 +199,43 @@ public class SystemBotCkLanguage2Tests
     }
 
     /// <summary>
+    ///     AB#10950 (F6.1, criterion 2): the declared roles decide through the evaluator every method call passes
+    ///     (CkMethodAuthorizationEvaluator), for a user token and a service token of the call tenant: one allowed and one
+    ///     refused caller per method and token kind, and TenantManagement alone opens only ImportRt-1 (as the REST
+    ///     ImportRt; the REST ImportCk needs DataModelManagement).
+    /// </summary>
+    [Test]
+    [Arguments("ImportCk-1", "DataModelManagement", true)]
+    [Arguments("ImportCk-1", "TenantManagement", false)]
+    [Arguments("ImportCk-1", "UserManagement", false)]
+    [Arguments("ImportFromCatalog-1", "DataModelManagement", true)]
+    [Arguments("ImportFromCatalog-1", "TenantManagement", false)]
+    [Arguments("ImportFromCatalog-1", "UserManagement", false)]
+    [Arguments("ImportRt-1", "DataModelManagement", true)]
+    [Arguments("ImportRt-1", "TenantManagement", true)]
+    [Arguments("ImportRt-1", "UserManagement", false)]
+    public async Task ImportMethods_TheEvaluatorAllowsExactlyTheDeclaredRoles_ForUserAndServiceTokens(string methodId,
+        string role, bool allowed)
+    {
+        var root = await LoadEmbeddedSystemBotAsync();
+        var method = (root.Types ?? []).Single(t => t.TypeId.Name == "TenantRepository").Methods!
+            .Single(m => m.MethodId == methodId);
+        var evaluator = new Meshmakers.Octo.Services.Methods.Authorization.CkMethodAuthorizationEvaluator(
+            Microsoft.Extensions.Options.Options.Create(new Meshmakers.Octo.Services.Methods.Authorization.CkMethodAuthorizationOptions()));
+        var call = new Meshmakers.Octo.Services.Methods.Authorization.CkMethodCallContext("tenant-a", methodId);
+        var user = new Meshmakers.Octo.Services.Methods.Authorization.CkMethodPrincipal("user-1", [role], ["octo_api"], null, "tenant-a") { IsFromAccessToken = true };
+        var service = new Meshmakers.Octo.Services.Methods.Authorization.CkMethodPrincipal(null, [role], ["octo_api"], "client-1", "tenant-a") { IsFromAccessToken = true };
+        var withoutScope = new Meshmakers.Octo.Services.Methods.Authorization.CkMethodPrincipal("user-1", [role], [], null, "tenant-a") { IsFromAccessToken = true };
+
+        await Assert.That(evaluator.Evaluate(method.Authorization, method.Kind, null, user, call).Allowed)
+            .IsEqualTo(allowed);
+        await Assert.That(evaluator.Evaluate(method.Authorization, method.Kind, null, service, call).Allowed)
+            .IsEqualTo(allowed);
+        await Assert.That(evaluator.Evaluate(method.Authorization, method.Kind, null, withoutScope, call).Allowed)
+            .IsFalse();
+    }
+
+    /// <summary>
     ///     AB#10950 abuse case 9: the ownership override is an optional parameter of Restore-1, whose gate stays
     ///     TenantManagement - the role of the REST restore-from-upload endpoint that offers the same override.
     /// </summary>

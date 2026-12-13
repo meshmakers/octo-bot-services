@@ -123,7 +123,7 @@ without it, no job is enqueued):
 | Repository dump | `POST {tenantId}/v1/jobs/dump-repository` | scope + `TenantManagement` |
 | Restore from upload | `POST {tenantId}/v1/jobs/restore-from-upload` | scope + `TenantManagement` |
 | Archive data export / import | `POST {tenantId}/v1/jobs/export-archive-data`, `.../import-archive-data-from-upload` | scope + `TenantManagement` |
-| tus upload feeding restore / import | `{tenantId}/v1/tus-upload` | scope + `TenantManagement` (`TusUploadAuthorization`) |
+| tus upload feeding restore / import | `{tenantId}/v1/tus-upload` | scope + `TenantManagement` or `DataModelManagement` (`TusUploadAuthorization`); a restore (`databaseName`) or archive import (`archiveRtId`) upload needs `TenantManagement`, a model upload (`fileName` only, `ImportCk-1` / `ImportRt-1`) holds at most 300,000,000 bytes (AB#10950) |
 | Artifact download (dump / export file) | `GET {tenantId}/v1/jobs/download`, deprecated `GET system/v1/jobs/download` | scope + `TenantManagement` |
 | Fixup script run | `POST {tenantId}/v1/jobs/run-fixup-scripts` | scope + `TenantManagement`, and `Bot:FixupScripts:Enabled` = `true` (default off: `400 FixupScriptsDisabled`, see `docs/system-bot-ck-model.md`) |
 

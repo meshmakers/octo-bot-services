@@ -176,6 +176,25 @@ internal class TenantJobRoleWiringTests
     }
 
     [Test]
+    public async Task Tus_DataModelManagement_MayUpload_ButNoTenantData()
+    {
+        var caller = Caller("t", CommonConstants.OctoApiFullAccess, ClaimTypes.Role,
+            CommonConstants.DataModelManagementRole);
+
+        await Assert.That(TusUploadAuthorization.MayUpload(caller)).IsTrue();
+        await Assert.That(TusUploadAuthorization.MayUploadTenantData(caller)).IsFalse();
+    }
+
+    [Test]
+    public async Task Tus_TenantManagement_MayUploadTenantData_DataModelManagementWithoutScope_MayNot()
+    {
+        await Assert.That(TusUploadAuthorization.MayUploadTenantData(Caller("t", CommonConstants.OctoApiFullAccess,
+            ClaimTypes.Role, CommonConstants.TenantManagementRole))).IsTrue();
+        await Assert.That(TusUploadAuthorization.MayUpload(Caller("t", CommonConstants.OctoApiReadOnly,
+            ClaimTypes.Role, CommonConstants.DataModelManagementRole))).IsFalse();
+    }
+
+    [Test]
     public async Task Tus_AnonymousAndNull_MayNotUpload()
     {
         await Assert.That(TusUploadAuthorization.MayUpload(new ClaimsPrincipal(new ClaimsIdentity()))).IsFalse();

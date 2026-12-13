@@ -72,7 +72,7 @@ public class TenantRepositoryJobMethodHandlerTests
         if (tusLength != null)
         {
             _uploads.GetAsync(Tenant, UploadId, Arg.Any<CancellationToken>())
-                .Returns(new SharedUpload(UploadId, tusLength.Value, ""));
+                .Returns(new SharedUpload(UploadId, tusLength.Value, "databaseName ZGIx"));
             _uploads.IsCompleteAsync(Tenant, UploadId, Arg.Any<CancellationToken>()).Returns(complete);
         }
 
