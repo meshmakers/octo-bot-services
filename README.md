@@ -72,6 +72,10 @@ from the request that started them, and the gate never saw the upload at all bec
 route value. So any caller holding `octo_api` could stage bytes for any tenant, and the metadata
 field looked like an ownership binding while being decoration.
 
+**Upload metadata names the flow** (`TusUploadEndpoint.MissingPurposeError`): `databaseName` (restore), `archiveRtId`
+(archive data import) or `fileName` (CK/RT model file of `ImportCk-1` / `ImportRt-1`, AB#10950); a creation request
+with none of them is refused with 400.
+
 Three parts, because a route rename alone would have promised an ownership the storage did not have:
 
 - **Route** — `{tenantId}/v1/tus-upload`, registered through endpoint routing (only that overload

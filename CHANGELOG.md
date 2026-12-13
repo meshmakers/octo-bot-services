@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- AB#10950 Fix: the tus endpoint `{tenantId}/v1/tus-upload` accepts the model file upload of `ImportCk-1` / `ImportRt-1`
+  (metadata `fileName`, as the SDK sends it); before, it refused every upload without `databaseName` or `archiveRtId` with
+  400, so the import methods could not get a `tusFileId`. Found on the lane stack. Tests: `TusUploadMetadataTests`.
 - AB#10950 New: a `CK_MODEL_COMPILE_FAILED` refusal of `ImportCk-1` carries the error parameters `errors`, `warnings`
   (JSON, every finding with the members of the REST refusal) and `fileName` next to `details`. Additive.
 - AB#10950 New: a `CK_UPGRADE_BLOCKED` refusal of `ImportCk-1` / `ImportFromCatalog-1` carries the error parameters

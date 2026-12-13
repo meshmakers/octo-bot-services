@@ -12,10 +12,25 @@ using tusdotnet.Models.Configuration;
 namespace Meshmakers.Octo.Backend.BotServices;
 
 /// <summary>
-///     The tus upload endpoint <c>{tenantId}/v1/tus-upload</c> that feeds the restore and the archive data import.
+///     The tus upload endpoint <c>{tenantId}/v1/tus-upload</c> that feeds the restore, the archive data import and the CK/RT model import methods.
 /// </summary>
 public static class TusUploadEndpoint
 {
+    /// <summary>
+    ///     Checks that the upload metadata names the flow it feeds. The same tus endpoint serves three upload flows:
+    ///     tenant restore (<c>databaseName</c>), archive data import (<c>archiveRtId</c>, AB#4230) and the CK/RT model
+    ///     import of the methods <c>ImportCk-1</c> and <c>ImportRt-1</c> (<c>fileName</c>, AB#10950).
+    /// </summary>
+    /// <param name="metadataKeys">The metadata keys of the creation request.</param>
+    /// <returns>The refusal text, or <c>null</c> when one of the keys is present.</returns>
+    internal static string? MissingPurposeError(IEnumerable<string> metadataKeys)
+    {
+        var keys = metadataKeys as ICollection<string> ?? metadataKeys.ToList();
+        return keys.Contains("databaseName") || keys.Contains("archiveRtId") || keys.Contains("fileName")
+            ? null
+            : "Metadata must include 'databaseName' (restore), 'archiveRtId' (archive data import) or 'fileName' (CK/RT model import)";
+    }
+
     /// <summary>The route template of the endpoint.</summary>
     public const string Route = "/{tenantId:tenantId}/v1/tus-upload";
 
@@ -86,13 +101,11 @@ public static class TusUploadEndpoint
                 },
                 OnBeforeCreateAsync = async ctx =>
                 {
-                    // Validate required metadata. The same TUS endpoint serves two upload flows:
-                    //   - tenant restore       → requires 'databaseName'
-                    //   - archive data import  → requires 'archiveRtId' (AB#4230)
                     var metadata = ctx.Metadata;
-                    if (!metadata.ContainsKey("databaseName") && !metadata.ContainsKey("archiveRtId"))
+                    var purposeError = MissingPurposeError(metadata.Keys);
+                    if (purposeError != null)
                     {
-                        ctx.FailRequest("Metadata must include either 'databaseName' (restore) or 'archiveRtId' (archive data import)");
+                        ctx.FailRequest(purposeError);
                         return;
                     }
 
