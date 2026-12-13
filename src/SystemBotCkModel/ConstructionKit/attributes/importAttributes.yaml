@@ -1,0 +1,32 @@
+$schema: https://schemas.meshmakers.cloud/construction-kit-elements.schema.json
+# AB#10950 (3.10.0, Feature AB#5706 F6.1): members of the import results and of the extended restore result.
+attributes:
+- id: CkImport.ModelIds
+  valueType: StringArray
+  description: "Full ids (Name-x.y.z) of the construction kit models the job imports, in import order."
+- id: RepositoryRestore.FailedArchives
+  valueType: RecordArray
+  valueCkRecordId: ${this}/RestoreFailedArchive
+  description: "The archives of the backup that could not be restored, each with the (redacted) reason."
+- id: RepositoryRestore.NotCheckedRollups
+  valueType: RecordArray
+  valueCkRecordId: ${this}/RestoreNotCheckedRollup
+  description: "The rollups the post-restore reconcile could not check, each with cause, reason and whether it keeps the restore-reconcile marker set."
+- id: RepositoryRestore.Warnings
+  valueType: StringArray
+  description: "Warning texts of the restore (tenant notifications that failed after the commit); never a secret."
+- id: RepositoryRestore.ArchiveRtId
+  valueType: String
+  description: "Runtime id of an archive (System.StreamData/Archive)."
+- id: RepositoryRestore.RollupRtId
+  valueType: String
+  description: "Runtime id of a rollup."
+- id: RepositoryRestore.Cause
+  valueType: String
+  description: "Why a rollup could not be checked: NoLiveTable, NeverActivated, Disabled, SourceMissing or ArchiveFailed."
+- id: RepositoryRestore.Reason
+  valueType: String
+  description: "An English text for logs and the CLI (redacted)."
+- id: RepositoryRestore.IsBlocking
+  valueType: Boolean
+  description: "True when the gap keeps the restore-reconcile marker set."

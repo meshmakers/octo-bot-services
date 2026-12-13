@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- AB#10950 New (System.Bot 3.10.0, Feature AB#5706 F6.1): `TenantRepository` declares `ImportCk-1`,
+  `ImportFromCatalog-1` and `ImportRt-1` (roles as the REST endpoints; handlers follow in the same Feature), and
+  `Restore-1` gets the optional `overrideForeignOwnership` (gate `TenantManagement`, as REST) and the result members
+  `failedArchives`, `notCheckedRollups` and `warnings` with the rules of the job API, so octo-cli and MCP can report a
+  restore through the method exactly as through `system/v1/jobs`. Docs: `docs/repository-methods.md`. Tests:
+  `TenantRepositoryJobMethodHandlerTests.Restore_*`, `JobsForOperationTests.RestoreSummary_*`,
+  `SystemBotCkLanguage2Tests`.
+
 - AB#10868 Fix (breaking: fixup scripts are off by default): `RunFixupScripts` runs no fixup script unless the operator
   sets `Bot:FixupScripts:Enabled` to `true` (environment `OCTO_BOT__FIXUPSCRIPTS__ENABLED`, chart value
   `services.bot.fixupScripts.enabled`). A fixup script runs with the service's MongoDB admin account, so a `Fixup` written

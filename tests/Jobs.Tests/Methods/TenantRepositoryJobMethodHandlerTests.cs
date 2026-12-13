@@ -114,13 +114,13 @@ public class TenantRepositoryJobMethodHandlerTests
         _storage.States.Enqueue("Succeeded");
         _storage.ResultJson = new RestoreOperationSummary(2, 1, 3).ToJson();
 
-        var outcome = await RestoreHandler().RunAsync(Tenant, "db1", UploadId, "olddb", true, "user-1", "studio",
+        var outcome = await RestoreHandler().RunAsync(Tenant, "db1", UploadId, "olddb", true, false, "user-1", "studio",
             _progress, CancellationToken.None);
 
         _jobs.Received(1).Create(Arg.Any<Job>(), Arg.Any<IState>());
         await Assert.That(_enqueued!.Method.Name).IsEqualTo(nameof(IRestoreRepositoryJob.RunForOperation));
-        await Assert.That(_enqueued.Args.Take(6).ToArray())
-            .IsEquivalentTo(new object?[] { Tenant, "db1", UploadId, "olddb", true, _progress.OperationId });
+        await Assert.That(_enqueued.Args.Take(7).ToArray())
+            .IsEquivalentTo(new object?[] { Tenant, "db1", UploadId, "olddb", true, false, _progress.OperationId });
         await Assert.That(_storage.Written[JobTenantBinding.StartedBySubjectParameter]).IsEqualTo("user-1");
         await Assert.That(_storage.Written[JobTenantBinding.StartedByClientIdParameter]).IsEqualTo("studio");
         await Assert.That(_storage.Written[OperationJobParameters.OperationId]).IsEqualTo(_progress.OperationId);
@@ -136,13 +136,127 @@ public class TenantRepositoryJobMethodHandlerTests
         await Assert.That(record.ClearCacheRequired).IsFalse();
     }
 
+    // ---- Restore-1 extension (AB#10950, criterion 10, abuse case 9) ----
+
+    [Test]
+    public async Task Restore_OverrideForeignOwnership_IsPassedToTheOperationJob()
+    {
+        _storage.States.Enqueue("Succeeded");
+        _storage.ResultJson = new RestoreOperationSummary(0, 0, 0).ToJson();
+
+        await RestoreHandler().RunAsync(Tenant, "db1", UploadId, null, false, true, "user-1", null, _progress,
+            CancellationToken.None);
+
+        await Assert.That(_enqueued!.Method.Name).IsEqualTo(nameof(IRestoreRepositoryJob.RunForOperation));
+        await Assert.That(_enqueued.Method.GetParameters().Select(p => p.Name).ToArray())
+            .Contains("overrideForeignOwnership");
+        await Assert.That(_enqueued.Args.Take(7).ToArray())
+            .IsEquivalentTo(new object?[] { Tenant, "db1", UploadId, null, false, true, _progress.OperationId });
+    }
+
+    [Test]
+    public async Task Restore_Work_ReportsTheDetailsOfTheJobApi()
+    {
+        var result = new RestoreRepositoryResult
+        {
+            Archives =
+            [
+                new RestoredArchiveSummary { RtId = "a1", Outcome = "Restored" },
+                new RestoredArchiveSummary { RtId = "a2", Outcome = "Failed", Detail = "rows rejected" },
+                new RestoredArchiveSummary { RtId = "a3", Outcome = "Failed", Detail = "listed by the reconcile" }
+            ],
+            RollupReconcile = new RollupReconcileSummary
+            {
+                Ok = false,
+                FailedArchives = [new FailedArchiveSummary { ArchiveRtId = "a3", Reason = "reconcile reason" }],
+                NotCheckedRollups =
+                [
+                    new NotCheckedRollupSummary
+                        { RollupRtId = "r1", Cause = "NoLiveTable", Reason = "no live table", IsBlocking = true }
+                ]
+            },
+            NotificationWarnings = ["Run ClearCache for tenant 'tenant-1'.", " "]
+        };
+        _storage.States.Enqueue("Succeeded");
+        _storage.ResultJson = RestoreOperationSummary.From(result).ToJson();
+
+        var outcome = await RestoreHandler().RunAsync(Tenant, "db1", UploadId, null, false, false, "user-1", null,
+            _progress, CancellationToken.None);
+
+        // The same lists the job API (system/v1/jobs, RestoreOutcome) reports for the same stored result.
+        var dto = new Meshmakers.Octo.Communication.Contracts.DataTransferObjects.JobDto();
+        Meshmakers.Octo.Backend.BotServices.Controllers.RestoreOutcome.Apply(dto, JsonSerializer.Serialize(result));
+        var record = outcome.Value!.Value!;
+        await Assert.That(record.FailedArchives!.Select(f => $"{f.ArchiveRtId}|{f.Reason}").ToArray())
+            .IsEquivalentTo(dto.FailedArchives!.Select(f => $"{f.ArchiveRtId}|{f.Reason}").ToArray());
+        await Assert.That(record.FailedArchives!.Select(f => f.ArchiveRtId).ToArray())
+            .IsEquivalentTo(new[] { "a3", "a2" });
+        await Assert.That(record.NotCheckedRollups!.Select(n => $"{n.RollupRtId}|{n.Cause}|{n.Reason}|{n.IsBlocking}")
+                .ToArray())
+            .IsEquivalentTo(dto.NotCheckedRollups!.Select(n => $"{n.RollupRtId}|{n.Cause}|{n.Reason}|{n.IsBlocking}")
+                .ToArray());
+        await Assert.That(record.Warnings!.ToArray()).IsEquivalentTo(dto.Warnings!.ToArray());
+        await Assert.That(record.FailedArchiveCount).IsEqualTo(2);
+        await Assert.That(record.ClearCacheRequired).IsTrue();
+    }
+
+    [Test]
+    public async Task Restore_Work_ReconcileNotFinished_IsOneBlockingEntryAsInTheJobApi()
+    {
+        var result = new RestoreRepositoryResult
+        {
+            RollupReconcile = new RollupReconcileSummary { Ok = false, FailedStep = "repair" }
+        };
+        _storage.States.Enqueue("Succeeded");
+        _storage.ResultJson = RestoreOperationSummary.From(result).ToJson();
+
+        var outcome = await RestoreHandler().RunAsync(Tenant, "db1", UploadId, null, false, false, "user-1", null,
+            _progress, CancellationToken.None);
+
+        var entry = outcome.Value!.Value!.NotCheckedRollups!.Single();
+        await Assert.That(entry.Cause).IsEqualTo("ReconcileFailed");
+        await Assert.That(entry.Reason).IsEqualTo("repair");
+        await Assert.That(entry.IsBlocking).IsTrue();
+    }
+
+    [Test]
+    public async Task Restore_Work_SummaryOfAnOlderJob_HasNoDetails()
+    {
+        _storage.States.Enqueue("Succeeded");
+        _storage.ResultJson = "{\"archiveCount\":1,\"failedArchiveCount\":0,\"secretsToReEnterCount\":0}";
+
+        var outcome = await RestoreHandler().RunAsync(Tenant, "db1", UploadId, null, false, false, "user-1", null,
+            _progress, CancellationToken.None);
+
+        await Assert.That(outcome.Value!.Value!.FailedArchives).IsNull();
+        await Assert.That(outcome.Value.Value.Warnings).IsNull();
+    }
+
+    [Test]
+    public async Task RestoreDetails_RoundTripTheWire()
+    {
+        var record = new RtRepositoryRestoreResultRecord
+        {
+            JobId = JobId,
+            FailedArchives = RtRecordLists.Of([new RtRestoreFailedArchiveRecord { ArchiveRtId = "a1", Reason = "x" }]),
+            Warnings = RtRecordLists.Of(["w1"])
+        };
+
+        var json = JsonSerializer.Serialize(record, CkMethodJson.Options);
+        var read = JsonSerializer.Deserialize<RtRepositoryRestoreResultRecord>(json, CkMethodJson.Options)!;
+
+        await Assert.That(json).Contains("\"failedArchives\":[{\"archiveRtId\":\"a1\",\"reason\":\"x\"}]");
+        await Assert.That(read.FailedArchives!.Single().ArchiveRtId).IsEqualTo("a1");
+        await Assert.That(read.Warnings!.Single()).IsEqualTo("w1");
+    }
+
     [Test]
     public async Task Restore_Work_ANotificationWarning_CompletesWithClearCacheRequired()
     {
         _storage.States.Enqueue("Succeeded");
         _storage.ResultJson = new RestoreOperationSummary(0, 0, 0, ClearCacheRequired: true).ToJson();
 
-        var outcome = await RestoreHandler().RunAsync(Tenant, "db1", UploadId, null, false, "user-1", "studio",
+        var outcome = await RestoreHandler().RunAsync(Tenant, "db1", UploadId, null, false, false, "user-1", "studio",
             _progress, CancellationToken.None);
 
         await Assert.That(outcome.Value!.Value!.ClearCacheRequired).IsTrue();
@@ -157,7 +271,7 @@ public class TenantRepositoryJobMethodHandlerTests
         _storage.Outcome = outcomeParameter;
         _storage.States.Enqueue("Deleted");
 
-        var outcome = await RestoreHandler().RunAsync(Tenant, "db1", UploadId, null, false, "user-1", null, _progress,
+        var outcome = await RestoreHandler().RunAsync(Tenant, "db1", UploadId, null, false, false, "user-1", null, _progress,
             CancellationToken.None);
 
         await Assert.That(outcome.Failure!.Code).IsEqualTo(code);
@@ -170,7 +284,7 @@ public class TenantRepositoryJobMethodHandlerTests
         _storage.FailedExceptionType = "Hangfire.Storage.DistributedLockTimeoutException";
         _storage.States.Enqueue("Deleted");
 
-        var outcome = await RestoreHandler().RunAsync(Tenant, "db1", UploadId, null, false, "user-1", null, _progress,
+        var outcome = await RestoreHandler().RunAsync(Tenant, "db1", UploadId, null, false, false, "user-1", null, _progress,
             CancellationToken.None);
 
         await Assert.That(outcome.Failure!.Code).IsEqualTo(TenantRepositoryRestoreHandler.RestoreFailed);
@@ -182,7 +296,7 @@ public class TenantRepositoryJobMethodHandlerTests
     {
         _storage.Vanished = true;
 
-        var outcome = await RestoreHandler().RunAsync(Tenant, "db1", UploadId, null, false, "user-1", null, _progress,
+        var outcome = await RestoreHandler().RunAsync(Tenant, "db1", UploadId, null, false, false, "user-1", null, _progress,
             CancellationToken.None);
 
         await Assert.That(outcome.Failure!.Code).IsEqualTo(TenantRepositoryRestoreHandler.RestoreFailed);
@@ -195,7 +309,7 @@ public class TenantRepositoryJobMethodHandlerTests
         using var cts = new CancellationTokenSource();
         await cts.CancelAsync();
 
-        await Assert.That(async () => await RestoreHandler().RunAsync(Tenant, "db1", UploadId, null, false, "user-1",
+        await Assert.That(async () => await RestoreHandler().RunAsync(Tenant, "db1", UploadId, null, false, false, "user-1",
             null, _progress, cts.Token)).Throws<OperationCanceledException>();
         await Assert.That(_enqueued).IsNull();
     }
@@ -343,7 +457,7 @@ public class TenantRepositoryJobMethodHandlerTests
 
         await Assert.That(restore).IsEqualTo(
             "{\"jobId\":\"job-7\",\"archiveCount\":2,\"failedArchiveCount\":0,\"secretsToReEnterCount\":1," +
-            "\"clearCacheRequired\":true}");
+            "\"clearCacheRequired\":true,\"failedArchives\":null,\"notCheckedRollups\":null,\"warnings\":null}");
         await Assert.That(export).IsEqualTo(
             "{\"jobId\":\"job-7\",\"downloadPath\":\"t/v1/jobs/download?id=job-7\",\"rowCount\":5000000000}");
         await Assert.That(import).IsEqualTo("{\"jobId\":\"job-7\",\"rowCount\":3}");

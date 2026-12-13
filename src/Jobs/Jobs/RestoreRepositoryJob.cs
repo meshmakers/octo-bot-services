@@ -91,17 +91,34 @@ public partial class RestoreRepositoryJob(
     }
 
     /// <inheritdoc />
-    public async Task<RestoreRepositoryResult?> RunForOperation(string tenantId, string databaseName, string tusFileId,
+    public Task<RestoreRepositoryResult?> RunForOperation(string tenantId, string databaseName, string tusFileId,
         string? oldDatabaseName, bool restoreArchiveData, string operationId, PerformContext? performContext,
         IBotCancellationToken? cancellationToken)
+    {
+        return RunForOperation(tenantId, databaseName, tusFileId, oldDatabaseName, restoreArchiveData, false,
+            operationId, performContext, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public async Task<RestoreRepositoryResult?> RunForOperation(string tenantId, string databaseName, string tusFileId,
+        string? oldDatabaseName, bool restoreArchiveData, bool overrideForeignOwnership, string operationId,
+        PerformContext? performContext, IBotCancellationToken? cancellationToken)
     {
         var ct = cancellationToken?.ShutdownToken ?? CancellationToken.None;
         try
         {
             _progress = await OperationJobGuard.EnterAsync(performContext, OperationJobParameterNames.Generic,
                 operationGate, tenantId, operationId, "restore", logger, ct);
+            if (overrideForeignOwnership)
+            {
+                logger.LogWarning(
+                    "Restore of tenant '{TenantId}' into database '{DatabaseName}' was requested with the ownership " +
+                    "override (AB#8672): a database of another OctoMesh instance on this MongoDB server may be overwritten",
+                    tenantId, databaseName);
+            }
+
             var result = await RunCoreAsync(tenantId, databaseName, tusFileId, oldDatabaseName, restoreArchiveData,
-                false, performContext, ct);
+                overrideForeignOwnership, performContext, ct);
             if (result != null)
             {
                 OperationJobGuard.WriteResult(performContext, RestoreOperationSummary.From(result).ToJson(), logger);

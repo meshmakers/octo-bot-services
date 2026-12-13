@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Meshmakers.Octo.Runtime.Contracts.RepositoryEntities;
 
 namespace Meshmakers.Octo.ConstructionKit.Models.System.Bot.Generated.System.Bot.v3;
 
@@ -18,6 +19,22 @@ public partial class RtArchiveDataExportResultRecord;
 /// <summary>AB#8447: wire form of the result record of <c>TenantRepository.ImportArchiveData-1</c>.</summary>
 [JsonConverter(typeof(RtRecordWireJsonConverter<RtArchiveDataImportResultRecord>))]
 public partial class RtArchiveDataImportResultRecord;
+
+/// <summary>AB#10950: wire form of the result record of <c>TenantRepository.ImportCk-1</c> and <c>ImportFromCatalog-1</c>.</summary>
+[JsonConverter(typeof(RtRecordWireJsonConverter<RtCkImportResultRecord>))]
+public partial class RtCkImportResultRecord;
+
+/// <summary>AB#10950: wire form of the result record of <c>TenantRepository.ImportRt-1</c>.</summary>
+[JsonConverter(typeof(RtRecordWireJsonConverter<RtRtImportResultRecord>))]
+public partial class RtRtImportResultRecord;
+
+/// <summary>AB#10950: wire form of a failed archive in the result of <c>TenantRepository.Restore-1</c>.</summary>
+[JsonConverter(typeof(RtRecordWireJsonConverter<RtRestoreFailedArchiveRecord>))]
+public partial class RtRestoreFailedArchiveRecord;
+
+/// <summary>AB#10950: wire form of a rollup that could not be checked in the result of <c>TenantRepository.Restore-1</c>.</summary>
+[JsonConverter(typeof(RtRecordWireJsonConverter<RtRestoreNotCheckedRollupRecord>))]
+public partial class RtRestoreNotCheckedRollupRecord;
 
 /// <summary>
 ///     System.Text.Json converter that writes a generated CK record as the bare object of its members, camel-case, in
@@ -52,10 +69,32 @@ public sealed class RtRecordWireJsonConverter<TRecord> : JsonConverter<TRecord> 
                 continue;
             }
 
-            member.SetValue(record, property.Value.Deserialize(member.PropertyType, options));
+            member.SetValue(record, ReadMember(property.Value, member.PropertyType, options));
         }
 
         return record;
+    }
+
+    // The generator declares array members as IAttributeValueList<T> (AB#10950: the restore details, the model ids of an
+    // import); read the JSON array into the concrete list of the engine.
+    private static object? ReadMember(JsonElement value, Type type, JsonSerializerOptions options)
+    {
+        if (type == typeof(IAttributeValueList<string>))
+        {
+            return new AttributeStringValueList(value.Deserialize<List<string>>(options) ?? []);
+        }
+
+        if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IAttributeValueList<>) &&
+            typeof(RtRecord).IsAssignableFrom(type.GetGenericArguments()[0]))
+        {
+            var elementType = type.GetGenericArguments()[0];
+            var items = (global::System.Collections.IEnumerable?)value.Deserialize(typeof(List<>).MakeGenericType(elementType),
+                options);
+            var records = items?.Cast<RtRecord>().ToList() ?? [];
+            return Activator.CreateInstance(typeof(AttributeRecordValueList<>).MakeGenericType(elementType), records);
+        }
+
+        return value.Deserialize(type, options);
     }
 
     /// <inheritdoc />
@@ -70,4 +109,15 @@ public sealed class RtRecordWireJsonConverter<TRecord> : JsonConverter<TRecord> 
 
         writer.WriteEndObject();
     }
+}
+
+/// <summary>Builds the engine's list types for the array members of generated records (AB#10950).</summary>
+public static class RtRecordLists
+{
+    /// <summary>A string array member.</summary>
+    public static IAttributeValueList<string> Of(IEnumerable<string> values) => new AttributeStringValueList([.. values]);
+
+    /// <summary>A record array member.</summary>
+    public static IAttributeValueList<TRecord> Of<TRecord>(IEnumerable<TRecord> records) where TRecord : RtRecord, new() =>
+        new AttributeRecordValueList<TRecord>([.. records.Cast<RtRecord>()]);
 }

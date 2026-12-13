@@ -47,10 +47,15 @@ public class JobsForOperationTests
     [Arguments(typeof(IImportArchiveDataJob))]
     public async Task RunForOperation_HasNoAutomaticRetry(Type jobInterface)
     {
-        var method = jobInterface.GetMethod("RunForOperation")!;
+        // AB#10950: IRestoreRepositoryJob has a second RunForOperation (with the ownership override); every overload holds.
+        var methods = jobInterface.GetMethods().Where(m => m.Name == "RunForOperation").ToArray();
 
-        await Assert.That(method.GetCustomAttribute<AutomaticRetryAttribute>()!.Attempts).IsEqualTo(0);
-        await Assert.That(method.GetCustomAttribute<DisableConcurrentExecutionAttribute>()).IsNotNull();
+        await Assert.That(methods.Length).IsGreaterThan(0);
+        foreach (var method in methods)
+        {
+            await Assert.That(method.GetCustomAttribute<AutomaticRetryAttribute>()!.Attempts).IsEqualTo(0);
+            await Assert.That(method.GetCustomAttribute<DisableConcurrentExecutionAttribute>()).IsNotNull();
+        }
     }
 
     [Test]
@@ -145,11 +150,14 @@ public class JobsForOperationTests
         await Assert.That(context.Progress.Select(p => p.StageCode).ToArray())
             .IsEquivalentTo(new[] { RestoreStages.PreparingUpload, RestoreStages.RestoringDatabase });
         var summary = RestoreOperationSummary.FromJson(context.GetJobParameter<string>(OperationJobParameters.Result));
-        await Assert.That(summary).IsEqualTo(new RestoreOperationSummary(0, 0, 0));
+        await Assert.That(Counts(summary!)).IsEqualTo((0, 0, 0, false));
+        await Assert.That(summary!.FailedArchives!.Count).IsEqualTo(0);
+        await Assert.That(summary.NotCheckedRollups!.Count).IsEqualTo(0);
+        await Assert.That(summary.Warnings!.Count).IsEqualTo(0);
     }
 
     [Test]
-    public async Task RestoreSummary_CountsArchivesFailuresAndSecretsOnly()
+    public async Task RestoreSummary_CountsArchivesAndListsTheFailedOnesAsTheJobApi()
     {
         var result = new RestoreRepositoryResult
         {
@@ -163,14 +171,15 @@ public class JobsForOperationTests
 
         var summary = RestoreOperationSummary.From(result);
 
-        await Assert.That(summary).IsEqualTo(new RestoreOperationSummary(3, 1, 0));
-        await Assert.That(summary.ToJson()).DoesNotContain("boom");
+        await Assert.That(Counts(summary)).IsEqualTo((3, 1, 0, false));
+        // AB#10950 (criterion 10): the failed archive with its reason, as the job API (system/v1/jobs) reports it.
+        await Assert.That(summary.FailedArchives!.Single()).IsEqualTo(new RestoreFailedArchiveSummary("b", "boom"));
         await Assert.That(RestoreOperationSummary.FromJson("nope")).IsNull();
         await Assert.That(summary.ClearCacheRequired).IsFalse();
     }
 
     [Test]
-    public async Task RestoreSummary_ANotificationWarning_SetsClearCacheRequired_WithoutItsText()
+    public async Task RestoreSummary_ANotificationWarning_SetsClearCacheRequired_AndCarriesItsText()
     {
         var result = new RestoreRepositoryResult
         {
@@ -180,8 +189,9 @@ public class JobsForOperationTests
 
         var summary = RestoreOperationSummary.From(result);
 
-        await Assert.That(summary).IsEqualTo(new RestoreOperationSummary(0, 0, 0, true));
-        await Assert.That(summary.ToJson()).DoesNotContain("boom");
+        await Assert.That(Counts(summary)).IsEqualTo((0, 0, 0, true));
+        // AB#10950 (criterion 10): the warning text, as the job API reports it in JobDto.Warnings.
+        await Assert.That(summary.Warnings!.Single()).Contains("run ClearCache for the tenant");
         // A summary written before the member existed still reads, as "no ClearCache needed".
         await Assert.That(RestoreOperationSummary.FromJson("""{"archiveCount":1,"failedArchiveCount":0,"secretsToReEnterCount":0}"""))
             .IsEqualTo(new RestoreOperationSummary(1, 0, 0));
@@ -316,4 +326,7 @@ public class JobsForOperationTests
             await Task.CompletedTask;
         }
     }
+
+    private static (int, int, int, bool) Counts(RestoreOperationSummary summary) =>
+        (summary.ArchiveCount, summary.FailedArchiveCount, summary.SecretsToReEnterCount, summary.ClearCacheRequired);
 }

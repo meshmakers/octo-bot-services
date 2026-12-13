@@ -1,0 +1,34 @@
+$schema: https://schemas.meshmakers.cloud/construction-kit-elements.schema.json
+# AB#10950 (3.10.0, Feature AB#5706 F6.1): results of the asynchronous import methods of TenantRepository and the members of
+# the extended restore result.
+records:
+- recordId: CkImportResult
+  description: "Result of a construction kit import (ImportCk-1, ImportFromCatalog-1): the job that imported the models and their ids."
+  attributes:
+    - id: ${this}/RepositoryDump.JobId
+      name: JobId
+    - id: ${this}/CkImport.ModelIds
+      name: ModelIds
+- recordId: RtImportResult
+  description: "Result of a runtime data import (ImportRt-1): the job that imported the data."
+  attributes:
+    - id: ${this}/RepositoryDump.JobId
+      name: JobId
+- recordId: RestoreFailedArchive
+  description: "An archive of a restored backup that could not be restored."
+  attributes:
+    - id: ${this}/RepositoryRestore.ArchiveRtId
+      name: ArchiveRtId
+    - id: ${this}/RepositoryRestore.Reason
+      name: Reason
+- recordId: RestoreNotCheckedRollup
+  description: "A rollup the post-restore reconcile could not check."
+  attributes:
+    - id: ${this}/RepositoryRestore.RollupRtId
+      name: RollupRtId
+    - id: ${this}/RepositoryRestore.Cause
+      name: Cause
+    - id: ${this}/RepositoryRestore.Reason
+      name: Reason
+    - id: ${this}/RepositoryRestore.IsBlocking
+      name: IsBlocking

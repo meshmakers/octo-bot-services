@@ -45,6 +45,17 @@ method this service hosts. User documentation: README "Repository dump as an asy
 
 ## Restore and archive data as async CK methods (System.Bot 3.8.0)
 
+**Restore-1 extension (System.Bot 3.10.0, AB#10950).** `overrideForeignOwnership` (optional) is passed to the second
+`IRestoreRepositoryJob.RunForOperation` overload (the shorter overload stays, so jobs an older bot enqueued still run); the
+job logs the override at WARN as the REST restore does. The gate stays `TenantManagement`, the role of the REST
+`restore-from-upload` endpoint (abuse case 9). The result record gets `failedArchives`, `notCheckedRollups` and `warnings`,
+built by `RestoreOperationSummary.From` with the rules of the job API's `Controllers/RestoreOutcome` (reconcile list first,
+then failed archive outcomes; one blocking `ReconcileFailed` entry when the reconcile did not finish; non-empty notification
+warnings). The summary therefore carries archive ids, redacted reasons and warning texts since 3.10.0 - the same audience
+as the job API (the caller of the operation). A summary of an older job has no lists, so the members are `null`. Tests:
+`TenantRepositoryJobMethodHandlerTests.Restore_*` (`Restore_Work_ReportsTheDetailsOfTheJobApi` compares both paths),
+`JobsForOperationTests.RestoreSummary_*`, `SystemBotCkLanguage2Tests.Restore_OverrideForeignOwnership_*`.
+
 `TenantRepository.Restore-1`, `ExportArchiveData-1`, `ImportArchiveData-1` (static, async, `TenantManagement`). User docs: README
 "Restore and archive data export/import as asynchronous CK methods".
 

@@ -1,5 +1,36 @@
 # Changelog
 
+## 3.10.0 - 2026-12-13
+
+_Required bump level: minor._
+
+### Added
+
+- `TenantRepository` gets three static methods (`execution.mode: async`, `handler: service`; AB#10950, Feature AB#5706
+  F6.1), each returning an operation handle:
+  - `ImportCk-1` (`tusFileId`, optional `fileName`, optional `forceBreakingUpdate`), roles `DataModelManagement`, result
+    record `CkImportResult`, declared errors `UPLOAD_NOT_FOUND`, `CK_MODEL_COMPILE_FAILED`, `CK_SERVICE_MANAGED_MODEL`,
+    `CK_UPGRADE_BLOCKED`, `CK_IMPORT_INVALID`, `CK_IMPORT_FAILED`, `CK_IMPORT_INTERRUPTED`;
+  - `ImportFromCatalog-1` (`catalogName`, `modelIds`, optional `forceBreakingUpdate`), roles `DataModelManagement`,
+    result record `CkImportResult`, declared errors `CK_SERVICE_MANAGED_MODEL`, `CK_SYSTEM_INCOMPATIBLE`,
+    `CK_UPGRADE_BLOCKED`, `CK_CATALOG_MODEL_NOT_FOUND`, `CK_IMPORT_INVALID`, `CK_IMPORT_FAILED`, `CK_IMPORT_INTERRUPTED`;
+  - `ImportRt-1` (`tusFileId`, optional `importStrategy`), roles `DataModelManagement` or `TenantManagement`, result
+    record `RtImportResult`, declared errors `UPLOAD_NOT_FOUND`, `CALLER_IDENTITY_REQUIRED`, `RT_IMPORT_FAILED`,
+    `RT_IMPORT_INTERRUPTED`.
+- `Restore-1`: optional parameter `overrideForeignOwnership` (row M2, Minor); its result record `RepositoryRestoreResult`
+  gets the optional members `FailedArchives` (`RestoreFailedArchive`: `ArchiveRtId`, `Reason`), `NotCheckedRollups`
+  (`RestoreNotCheckedRollup`: `RollupRtId`, `Cause`, `Reason`, `IsBlocking`) and `Warnings`.
+- Records `CkImportResult`, `RtImportResult`, `RestoreFailedArchive`, `RestoreNotCheckedRollup`; attributes
+  `CkImport.ModelIds`, `RepositoryRestore.FailedArchives`, `RepositoryRestore.NotCheckedRollups`,
+  `RepositoryRestore.Warnings`, `RepositoryRestore.ArchiveRtId`, `RepositoryRestore.RollupRtId`,
+  `RepositoryRestore.Cause`, `RepositoryRestore.Reason`, `RepositoryRestore.IsBlocking`; enum `RtImportStrategy`
+  (`InsertOnly` = 0, `Upsert` = 1).
+
+### Compatibility
+
+- Additions only: no element removed or renamed, `ckLanguage` stays 2, dependency `System-[2.5,3.0)` unchanged,
+  `minEngineVersion` unchanged. Dependents (`System.Communication` 4.x, `System.Ai` 4.x, `Loxone` 5.x) resolve as before.
+
 ## 3.9.0 - 2026-11-17
 
 _Required bump level: minor._

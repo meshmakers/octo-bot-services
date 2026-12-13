@@ -16,6 +16,17 @@ records:
     - id: ${this}/RepositoryRestore.ClearCacheRequired
       name: ClearCacheRequired
       isOptional: true
+    # AB#10950 (3.10.0): the details the job API reports, so the CLI and MCP restore report through the method exactly as
+    # through system/v1/jobs.
+    - id: ${this}/RepositoryRestore.FailedArchives
+      name: FailedArchives
+      isOptional: true
+    - id: ${this}/RepositoryRestore.NotCheckedRollups
+      name: NotCheckedRollups
+      isOptional: true
+    - id: ${this}/RepositoryRestore.Warnings
+      name: Warnings
+      isOptional: true
 - recordId: ArchiveDataExportResult
   description: "Result of an archive data export: the job that produced the export file and where it is downloaded."
   attributes:
