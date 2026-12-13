@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- AB#10950 New (Feature AB#5706 F6.1): handlers of `ImportCk-1`, `ImportFromCatalog-1` and `ImportRt-1`. They enqueue the
+  REST job type through the new operation variants `IImportModelJob.ImportCkForOperationAsync` /
+  `ImportRtForOperationAsync` (no retry, at most once, cache streams cleared whatever the outcome). The CK methods queue the
+  job only after the asset repository accepted the import (`CkImportPreCheckRequest`) and only with the keys it answered;
+  the upload and the staging key are deleted whatever the answer. `ImportRt-1` passes subject, roles, client id and principal
+  kind as REST and refuses a caller without `sub`. Docs: `docs/repository-methods.md`. Tests:
+  `TenantRepositoryImportHandlerTests`, `ImportModelJobForOperationTests`.
+
 - AB#10950 New (System.Bot 3.10.0, Feature AB#5706 F6.1): `TenantRepository` declares `ImportCk-1`,
   `ImportFromCatalog-1` and `ImportRt-1` (roles as the REST endpoints; handlers follow in the same Feature), and
   `Restore-1` gets the optional `overrideForeignOwnership` (gate `TenantManagement`, as REST) and the result members

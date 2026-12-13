@@ -90,6 +90,37 @@ as the job API (the caller of the operation). A summary of an older job has no l
   from the System the build resolved, not from literals.
 - Tests: see README.
 
+## CK, RT and catalog import as async CK methods (System.Bot 3.10.0, AB#10950)
+
+`TenantRepository.ImportCk-1`, `ImportFromCatalog-1` and `ImportRt-1` (Feature AB#5706 F6.1) start the same Hangfire job type
+as their REST endpoints (`IImportModelJob`), through the operation variants `ImportCkForOperationAsync` and
+`ImportRtForOperationAsync`: `AutomaticRetry(Attempts = 0)`, at most once (`OperationJobGuard`: a second start or a start after
+the operation ended imports nothing), and the job clears its cache streams whatever the outcome. Handlers:
+`src/BotServices/Methods/TenantRepositoryImportHandlers.cs`.
+
+- **Synchronous part** (`HandleAsync`): `ImportCk-1` and `ImportRt-1` check the upload (`StagedUploadCheck`, the store key carries
+  the tenant: an upload of another tenant is not found) and answer `UPLOAD_NOT_FOUND` at once; `ImportRt-1` refuses a caller
+  without `sub` with `CALLER_IDENTITY_REQUIRED` (the role `DataModelManagement` or `TenantManagement` is always enforced by
+  the method authorization, whatever the REST writer-rule mode). `ImportFromCatalog-1` validates `catalogName` and `modelIds`.
+- **Work, CK** (`ImportCk-1`, `ImportFromCatalog-1`): `ImportCk-1` copies the upload (`MethodUploadCopy`: staged file, shared
+  upload parts or the local tus file of an older replica) into the tenant's distributed cache under a staging key (content type
+  from the file extension, then the tus `filetype`). Both send `CkImportPreCheckRequest` (octo-common-services,
+  queue `octo::asset-repo::ck-import-pre-check`, timeout 5 min) to the asset repository, which runs the REST pre-checks and
+  writes the judged (for a source draft: compiled) models under new keys. The staging key and the upload are deleted whatever
+  the answer. A refusal ends the operation with its code (`CK_MODEL_COMPILE_FAILED`, `CK_SERVICE_MANAGED_MODEL`,
+  `CK_UPGRADE_BLOCKED`, `CK_SYSTEM_INCOMPATIBLE`, `CK_CATALOG_MODEL_NOT_FOUND`, `CK_IMPORT_INVALID`; parameters `message` and
+  `details`); a code the method does not declare becomes `CK_IMPORT_INVALID` with the original message. No answer is
+  `CK_IMPORT_FAILED` with `reason=pre-check-unavailable`. Only an accepted answer enqueues the job, with exactly the keys of the
+  answer (never the staging key or the upload). Result `CkImportResult` (`jobId`, `modelIds`).
+- **Work, RT** (`ImportRt-1`): copies the upload into the cache, deletes the upload and enqueues `ImportRtForOperationAsync` with
+  the caller as REST passes it: `sub`, roles, the token's `client_id`, principal kind `Client` for a delegated token
+  (`CkMethodPrincipal.IsDelegated`) and `Interactive` otherwise (AB#8705). Result `RtImportResult` (`jobId`).
+- Failed or interrupted jobs: `CK_IMPORT_FAILED` / `CK_IMPORT_INTERRUPTED`, `RT_IMPORT_FAILED` / `RT_IMPORT_INTERRUPTED`, with
+  the parameter `jobId` (and `reason` as for the other job methods).
+- The asset repository side (the shared pre-check service and its consumer) follows in the same Feature; until it runs, the CK
+  methods end with `CK_IMPORT_FAILED` `reason=pre-check-unavailable` and queue nothing.
+- Tests: `TenantRepositoryImportHandlerTests` (abuse cases 2, 5-8 of AB#10950), `ImportModelJobForOperationTests`.
+
 ## Restore refusal of service-managed CK models
 
 The engine refuses a restore whose dump holds a service-managed CK model (`System`, `System.*`) that is not a genuine

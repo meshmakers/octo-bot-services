@@ -143,6 +143,8 @@ try
             // processed once); see BotCommandConsumers for why each one is safe and why MigratesLegacyCommand is set.
             c.AddBotCommandConsumers();
             c.AddCommandClient<CreateIdentityDataCommandRequest>(QueueNames.CreateIdentityDataCommand);
+            // AB#10950: the CK import methods ask the asset repository to judge an import before they queue the job.
+            c.AddCommandClient<CkImportPreCheckRequest>(QueueNames.CkImportPreCheckCommand);
             c.AddBroadcastEventConsumer<TenantManagementConsumer, PosCreateTenant>();
             c.AddBroadcastEventConsumer<TenantManagementConsumer, PosUpdateTenant>();
             c.AddBroadcastEventConsumer<TenantManagementConsumer, PreDeleteTenant>();
