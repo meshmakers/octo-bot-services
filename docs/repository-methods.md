@@ -109,7 +109,11 @@ the operation ended imports nothing), and the job clears its cache streams whate
   writes the judged (for a source draft: compiled) models under new keys. The staging key and the upload are deleted whatever
   the answer. A refusal ends the operation with its code (`CK_MODEL_COMPILE_FAILED`, `CK_SERVICE_MANAGED_MODEL`,
   `CK_UPGRADE_BLOCKED`, `CK_SYSTEM_INCOMPATIBLE`, `CK_CATALOG_MODEL_NOT_FOUND`, `CK_IMPORT_INVALID`; parameters `message` and
-  `details`); a code the method does not declare becomes `CK_IMPORT_INVALID` with the original message. No answer is
+  `details`; `CK_UPGRADE_BLOCKED` also carries `blockers` and `updateSet` as JSON with the members of the REST refusal's
+  `blockers` / `updateSet` - dependent, update, kind, subject, code, message, dependentIsInUpdateSet,
+  suggestedDependentUpdate, resolveHint - so a caller prints the same blocker list as after a REST refusal; an older asset
+  repository sends no structured blockers, then only `details` is set); a code the method does not declare becomes
+  `CK_IMPORT_INVALID` with the original message. No answer is
   `CK_IMPORT_FAILED` with `reason=pre-check-unavailable`. Only an accepted answer enqueues the job, with exactly the keys of the
   answer (never the staging key or the upload). Result `CkImportResult` (`jobId`, `modelIds`).
 - **Work, RT** (`ImportRt-1`): copies the upload into the cache, deletes the upload and enqueues `ImportRtForOperationAsync` with

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Hangfire;
 using Meshmakers.Octo.Backend.BotServices.Services;
 using Meshmakers.Octo.Backend.Jobs;
@@ -42,6 +43,21 @@ public static class TenantRepositoryImportErrors
     /// <summary>Error parameter with the details of a refusal (blockers, compile errors, refused models).</summary>
     public const string DetailsParameter = "details";
 
+    /// <summary>
+    ///     Error parameter of <c>CK_UPGRADE_BLOCKED</c> (AB#10950): the judged update set as a JSON array of full model
+    ///     ids, as the <c>updateSet</c> of the REST refusal.
+    /// </summary>
+    public const string UpdateSetParameter = "updateSet";
+
+    /// <summary>
+    ///     Error parameter of <c>CK_UPGRADE_BLOCKED</c> (AB#10950): every blocker as a JSON array of objects with the
+    ///     members of the REST refusal's <c>blockers</c> (dependent, update, kind, subject, code, message,
+    ///     dependentIsInUpdateSet, suggestedDependentUpdate, resolveHint), so a caller prints the same list.
+    /// </summary>
+    public const string BlockersParameter = "blockers";
+
+    private static readonly JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web);
+
     /// <summary><see cref="BotJobMethodErrors.ReasonParameter" /> of a failed import: the pre-check did not answer.</summary>
     public const string PreCheckUnavailableReason = "pre-check-unavailable";
 
@@ -83,6 +99,12 @@ public static class TenantRepositoryImportErrors
         if (response.Details.Count > 0)
         {
             parameters.Add((DetailsParameter, string.Join("; ", response.Details)));
+        }
+
+        if (code == CkImportPreCheckResponse.UpgradeBlockedCode && response.Blockers.Count > 0)
+        {
+            parameters.Add((UpdateSetParameter, JsonSerializer.Serialize(response.UpdateSet, WebJson)));
+            parameters.Add((BlockersParameter, JsonSerializer.Serialize(response.Blockers, WebJson)));
         }
 
         return CkMethodOutcome<TResult>.Fail(code, [.. parameters]);

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- AB#10950 New: a `CK_UPGRADE_BLOCKED` refusal of `ImportCk-1` / `ImportFromCatalog-1` carries the error parameters
+  `blockers` and `updateSet` (JSON, the members of the REST refusal) next to `details`, so method callers print the same
+  blocker list as after a REST refusal. Additive.
 - AB#10950 New (Feature AB#5706 F6.1): handlers of `ImportCk-1`, `ImportFromCatalog-1` and `ImportRt-1`. They enqueue the
   REST job type through the new operation variants `IImportModelJob.ImportCkForOperationAsync` /
   `ImportRtForOperationAsync` (no retry, at most once, cache streams cleared whatever the outcome). The CK methods queue the

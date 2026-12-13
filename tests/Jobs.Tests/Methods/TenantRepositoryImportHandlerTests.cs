@@ -178,6 +178,80 @@ public class TenantRepositoryImportHandlerTests
         await Assert.That(_enqueued).IsNull();
     }
 
+    private static CkImportPreCheckResponse UpgradeBlockedAnswer() =>
+        CkImportPreCheckResponse.RefuseUpgradeBlocked("blocked", ["Basic-3.0.0"],
+        [
+            new CkImportUpgradeBlocker
+            {
+                Dependent = "Energy-1.0.0", Update = "Basic-3.0.0", Kind = "DependencyPin",
+                Subject = "Basic-[2.0,3.0)", Code = "CK_PIN_UNSATISFIED", Message = "Energy-1.0.0 pins Basic-[2.0,3.0).",
+                SuggestedDependentUpdate = "Energy-2.0.0", ResolveHint = "Import Energy-2.0.0 in the same set."
+            }
+        ], ["Energy-1.0.0 [DependencyPin Basic-[2.0,3.0)] by Basic-3.0.0"]);
+
+    // AB#10950: the members of the REST refusal's blockers (CkUpgradeBlockerDto, camelCase), in its order.
+    private const string RestBlockersJson =
+        "[{\"dependent\":\"Energy-1.0.0\",\"update\":\"Basic-3.0.0\",\"kind\":\"DependencyPin\"," +
+        "\"subject\":\"Basic-[2.0,3.0)\",\"code\":\"CK_PIN_UNSATISFIED\"," +
+        "\"message\":\"Energy-1.0.0 pins Basic-[2.0,3.0).\",\"dependentIsInUpdateSet\":false," +
+        "\"suggestedDependentUpdate\":\"Energy-2.0.0\",\"resolveHint\":\"Import Energy-2.0.0 in the same set.\"}]";
+
+    [Test]
+    public async Task ImportCk_Work_UpgradeBlocked_CarriesTheStructuredBlockersOfTheRestRefusal()
+    {
+        StagedUpload();
+        PreCheckAnswers(UpgradeBlockedAnswer());
+
+        var outcome = await CkHandler().RunAsync(Tenant, UploadId, "model.json", false, "user-1", null, null,
+            _progress, CancellationToken.None);
+
+        await Assert.That(outcome.Failure!.Code).IsEqualTo(CkImportPreCheckResponse.UpgradeBlockedCode);
+        await Assert.That(outcome.Failure.Parameters[TenantRepositoryImportErrors.BlockersParameter])
+            .IsEqualTo(RestBlockersJson);
+        await Assert.That(outcome.Failure.Parameters[TenantRepositoryImportErrors.UpdateSetParameter])
+            .IsEqualTo("""["Basic-3.0.0"]""");
+        // the short texts stay for older callers
+        await Assert.That(outcome.Failure.Parameters["details"])
+            .IsEqualTo("Energy-1.0.0 [DependencyPin Basic-[2.0,3.0)] by Basic-3.0.0");
+        await Assert.That(_enqueued).IsNull();
+    }
+
+    [Test]
+    public async Task ImportFromCatalog_Work_UpgradeBlocked_CarriesTheStructuredBlockersOfTheRestRefusal()
+    {
+        PreCheckAnswers(UpgradeBlockedAnswer());
+        var request = new CkImportPreCheckRequest(Tenant, CkImportPreCheckKind.Catalog)
+        {
+            CatalogName = "public", ModelIds = ["Basic-3.0.0"]
+        };
+
+        var outcome = await CatalogHandler().RunAsync(request, "user-1", null, _progress, CancellationToken.None);
+
+        await Assert.That(outcome.Failure!.Code).IsEqualTo(CkImportPreCheckResponse.UpgradeBlockedCode);
+        await Assert.That(outcome.Failure.Parameters[TenantRepositoryImportErrors.BlockersParameter])
+            .IsEqualTo(RestBlockersJson);
+        await Assert.That(outcome.Failure.Parameters[TenantRepositoryImportErrors.UpdateSetParameter])
+            .IsEqualTo("""["Basic-3.0.0"]""");
+    }
+
+    [Test]
+    public async Task ImportFromCatalog_Work_UpgradeBlockedOfAnOlderAssetRepository_HasNoBlockerParameters()
+    {
+        PreCheckAnswers(CkImportPreCheckResponse.Refuse(CkImportPreCheckResponse.UpgradeBlockedCode, "blocked",
+            ["Energy-1.0.0 [DependencyPin Basic-[2.0,3.0)] by Basic-3.0.0"]));
+        var request = new CkImportPreCheckRequest(Tenant, CkImportPreCheckKind.Catalog)
+        {
+            CatalogName = "public", ModelIds = ["Basic-3.0.0"]
+        };
+
+        var outcome = await CatalogHandler().RunAsync(request, "user-1", null, _progress, CancellationToken.None);
+
+        await Assert.That(outcome.Failure!.Code).IsEqualTo(CkImportPreCheckResponse.UpgradeBlockedCode);
+        await Assert.That(outcome.Failure.Parameters.ContainsKey(TenantRepositoryImportErrors.BlockersParameter))
+            .IsFalse();
+        await Assert.That(outcome.Failure.Parameters.ContainsKey("details")).IsTrue();
+    }
+
     [Test]
     public async Task ImportCk_Work_PreCheckDoesNotAnswer_FailsAndQueuesNothing()
     {

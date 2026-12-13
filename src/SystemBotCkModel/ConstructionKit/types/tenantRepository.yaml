@@ -107,7 +107,7 @@ types:
         - { code: UPLOAD_NOT_FOUND, description: "No complete, non-empty upload with this id exists for the tenant; the parameter reason says which." }
         - { code: CK_MODEL_COMPILE_FAILED, description: "The source draft does not compile; the parameter details names the first errors." }
         - { code: CK_SERVICE_MANAGED_MODEL, description: "The file holds a service-managed model (System, System.*); they are imported by the services only." }
-        - { code: CK_UPGRADE_BLOCKED, description: "The import would break an installed model and forceBreakingUpdate is not set; the parameter details names the blockers." }
+        - { code: CK_UPGRADE_BLOCKED, description: "The import would break an installed model and forceBreakingUpdate is not set; the parameter details names the blockers, the parameters blockers and updateSet carry them as JSON with the members of the REST refusal." }
         - { code: CK_IMPORT_INVALID, description: "The file cannot be read as a construction kit model; the parameter message says why." }
         - { code: CK_IMPORT_FAILED, description: "The import job failed; the parameter jobId names the job." }
         - { code: CK_IMPORT_INTERRUPTED, description: "The import job was interrupted (the bot service stopped while it ran) and is not started again." }
@@ -129,7 +129,7 @@ types:
       errors:
         - { code: CK_SERVICE_MANAGED_MODEL, description: "A service-managed model (System, System.*) is in the set, by requested id or by catalog content; the whole set is refused." }
         - { code: CK_SYSTEM_INCOMPATIBLE, description: "A model needs a System version the tenant does not have; the parameter message says which." }
-        - { code: CK_UPGRADE_BLOCKED, description: "The set would break an installed model and forceBreakingUpdate is not set; the parameter details names the blockers." }
+        - { code: CK_UPGRADE_BLOCKED, description: "The set would break an installed model and forceBreakingUpdate is not set; the parameter details names the blockers, the parameters blockers and updateSet carry them as JSON with the members of the REST refusal." }
         - { code: CK_CATALOG_MODEL_NOT_FOUND, description: "A model is not in the catalog; the parameter message names it." }
         - { code: CK_IMPORT_INVALID, description: "The request is not valid (no catalog name, no model id, unreadable catalog entry); the parameter message says why." }
         - { code: CK_IMPORT_FAILED, description: "The import job failed; the parameter jobId names the job." }
