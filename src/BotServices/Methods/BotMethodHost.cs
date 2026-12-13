@@ -1,5 +1,6 @@
 using Meshmakers.Common.Shared;
 using Meshmakers.Octo.Backend.Jobs.Jobs.Operations;
+using Meshmakers.Octo.Backend.Jobs.Services;
 using Meshmakers.Octo.ConstructionKit.Models.System.Bot.Generated.System.Bot.v3;
 using Meshmakers.Octo.Services.Methods;
 using Meshmakers.Octo.Services.Methods.Authorization;
@@ -10,7 +11,7 @@ namespace Meshmakers.Octo.Backend.BotServices.Methods;
 
 /// <summary>
 ///     The one place that hosts CK methods in the bot service (AB#8445: dump; AB#8447: restore, archive data export and
-///     import). A new method adds a handler class and one line to <see cref="AddBotCkMethodHost" />; host, caller token
+///     import; AB#10950: CK, RT and catalog import). A new method adds a handler class and one line to <see cref="AddBotCkMethodHost" />; host, caller token
 ///     validation and the operation runtime are set up here.
 /// </summary>
 internal static class BotMethodHost
@@ -31,7 +32,12 @@ internal static class BotMethodHost
             .Handle<TenantRepositoryDumpHandler>(SystemBotCkIds.TenantRepositoryDumpMethodId)
             .Handle<TenantRepositoryRestoreHandler>(SystemBotCkIds.TenantRepositoryRestoreMethodId)
             .Handle<TenantRepositoryExportArchiveDataHandler>(SystemBotCkIds.TenantRepositoryExportArchiveDataMethodId)
-            .Handle<TenantRepositoryImportArchiveDataHandler>(SystemBotCkIds.TenantRepositoryImportArchiveDataMethodId));
+            .Handle<TenantRepositoryImportArchiveDataHandler>(SystemBotCkIds.TenantRepositoryImportArchiveDataMethodId)
+            // AB#10950: CK and RT import, catalog import (the CK ones ask the asset repository's pre-check first)
+            .Handle<TenantRepositoryImportCkHandler>(SystemBotCkIds.TenantRepositoryImportCkMethodId)
+            .Handle<TenantRepositoryImportFromCatalogHandler>(SystemBotCkIds.TenantRepositoryImportFromCatalogMethodId)
+            .Handle<TenantRepositoryImportRtHandler>(SystemBotCkIds.TenantRepositoryImportRtMethodId));
+        services.TryAddTransient<MethodUploadCopy>();
 
         // The bus is internal but not authenticated per message: the host validates the forwarded access token with the
         // authority of this service's HTTP API (issuer, signature, expiry, tenant, scope), then the declared roles.

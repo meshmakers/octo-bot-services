@@ -6,6 +6,8 @@ using Meshmakers.Octo.Common.DistributionEventHub.Services;
 using Meshmakers.Octo.Runtime.Contracts.Exchange;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb;
 using Meshmakers.Octo.Sdk.ServiceClient;
+using Hangfire.Server;
+using Meshmakers.Octo.Backend.Jobs.Jobs.Operations;
 using Microsoft.Extensions.Logging;
 
 namespace Meshmakers.Octo.Backend.Jobs.Jobs;
@@ -23,6 +25,7 @@ public class ImportModelJob : IImportModelJob
     private readonly IImportRtModelCommand _importRtModelCommand;
     private readonly IReadOnlyList<TimeSpan> _cacheLookupRetryDelays;
     private readonly ICkImportIndexUpgradeGate? _indexUpgradeGate;
+    private readonly IDumpOperationGate? _operationGate;
 
     /// <summary>
     ///     Waits between the lookups of a cache stream that is not (yet) there (AB#7256): the import is enqueued right
@@ -45,12 +48,16 @@ public class ImportModelJob : IImportModelJob
     ///     AB#9118: a CK import goes before a running index upgrade of its tenant (the upgrade stops before its next
     ///     collection); null = no coordination
     /// </param>
+    /// <param name="operationGate">
+    ///     AB#10950: the variants for method operations start only while their operation is open; null = not checked
+    /// </param>
     public ImportModelJob(ILogger<ImportModelJob> logger, ISystemContext systemContext,
         IDistributedCacheService distributedCacheService, ICompressionService compressionService,
         IImportCkModelCommand importCkModelCommand,
         IImportRtModelCommand importRtModelCommand,
         IReadOnlyList<TimeSpan>? cacheLookupRetryDelays = null,
-        ICkImportIndexUpgradeGate? indexUpgradeGate = null)
+        ICkImportIndexUpgradeGate? indexUpgradeGate = null,
+        IDumpOperationGate? operationGate = null)
     {
         _logger = logger;
         _systemContext = systemContext;
@@ -60,6 +67,7 @@ public class ImportModelJob : IImportModelJob
         _importRtModelCommand = importRtModelCommand;
         _cacheLookupRetryDelays = cacheLookupRetryDelays ?? DefaultCacheLookupRetryDelays;
         _indexUpgradeGate = indexUpgradeGate;
+        _operationGate = operationGate;
     }
 
     /// <summary>
@@ -100,6 +108,44 @@ public class ImportModelJob : IImportModelJob
     public async Task ImportCkBatchAsync(string tenantId, List<string> keys,
         IBotCancellationToken? cancellationToken)
     {
+        await ImportCkStepsAsync(tenantId, keys, cancellationToken);
+
+        // AB#7256: the cache streams are cleared only when every step succeeded, so that a retry of the job (see
+        // IImportModelJob) finds all of them again. After a failure they expire with the cache (one hour).
+        foreach (var key in keys)
+        {
+            await ClearCache(tenantId, key);
+        }
+
+        _logger.LogInformation(
+            "Sequential batch import of {Count} CK models to '{TenantId}' completed",
+            keys.Count, tenantId);
+    }
+
+    /// <inheritdoc />
+    public async Task ImportCkForOperationAsync(string tenantId, List<string> keys, string operationId,
+        PerformContext? performContext, IBotCancellationToken? cancellationToken)
+    {
+        var ct = cancellationToken?.ShutdownToken ?? CancellationToken.None;
+        try
+        {
+            await OperationJobGuard.EnterAsync(performContext, OperationJobParameterNames.Generic, _operationGate,
+                tenantId, operationId, "CK import", _logger, ct);
+            await ImportCkStepsAsync(tenantId, keys, cancellationToken);
+            _logger.LogInformation(
+                "Import of {Count} CK models to '{TenantId}' for method operation '{OperationId}' completed",
+                keys.Count, tenantId, operationId);
+        }
+        finally
+        {
+            // AB#10950: no retry needs the streams (at most once); a refused or failed job leaves no cache entry.
+            await ClearCacheQuietlyAsync(tenantId, keys);
+        }
+    }
+
+    private async Task ImportCkStepsAsync(string tenantId, List<string> keys,
+        IBotCancellationToken? cancellationToken)
+    {
         _logger.LogInformation(
             "Starting sequential batch import of {Count} CK models to '{TenantId}'",
             keys.Count, tenantId);
@@ -136,16 +182,6 @@ public class ImportModelJob : IImportModelJob
             }
         }
 
-        // AB#7256: the cache streams are cleared only when every step succeeded, so that a retry of the job (see
-        // IImportModelJob) finds all of them again. After a failure they expire with the cache (one hour).
-        foreach (var key in keys)
-        {
-            await ClearCache(tenantId, key);
-        }
-
-        _logger.LogInformation(
-            "Sequential batch import of {Count} CK models to '{TenantId}' completed",
-            keys.Count, tenantId);
     }
 
     /// <inheritdoc />
@@ -190,6 +226,36 @@ public class ImportModelJob : IImportModelJob
         IReadOnlyList<string>? initiatedByRoleNames, string? initiatedByClientId,
         IBotCancellationToken? cancellationToken)
     {
+        await ImportRtCoreAsync(tenantId, importStrategy, key, initiatedBySubjectId, initiatedByPrincipalKind,
+            initiatedByRoleNames, initiatedByClientId, cancellationToken);
+        await ClearCache(tenantId, key);
+    }
+
+    /// <inheritdoc />
+    public async Task ImportRtForOperationAsync(string tenantId, ImportStrategy importStrategy, string key,
+        string initiatedBySubjectId, RtPrincipalKind initiatedByPrincipalKind,
+        IReadOnlyList<string> initiatedByRoleNames, string? initiatedByClientId, string operationId,
+        PerformContext? performContext, IBotCancellationToken? cancellationToken)
+    {
+        var ct = cancellationToken?.ShutdownToken ?? CancellationToken.None;
+        try
+        {
+            await OperationJobGuard.EnterAsync(performContext, OperationJobParameterNames.Generic, _operationGate,
+                tenantId, operationId, "runtime data import", _logger, ct);
+            await ImportRtCoreAsync(tenantId, importStrategy, key, initiatedBySubjectId, initiatedByPrincipalKind,
+                initiatedByRoleNames, initiatedByClientId, cancellationToken);
+        }
+        finally
+        {
+            await ClearCacheQuietlyAsync(tenantId, [key]);
+        }
+    }
+
+    private async Task ImportRtCoreAsync(string tenantId, ImportStrategy importStrategy, string key,
+        string? initiatedBySubjectId, RtPrincipalKind initiatedByPrincipalKind,
+        IReadOnlyList<string>? initiatedByRoleNames, string? initiatedByClientId,
+        IBotCancellationToken? cancellationToken)
+    {
         try
         {
             _logger.LogInformation("Reading input file from cache for RT import to \'{TenantId}\'", tenantId);
@@ -219,8 +285,6 @@ public class ImportModelJob : IImportModelJob
                     tenantId, RtLoggableCaller.Name(caller.ClientId), lockSummary.StrippedAttributeCount,
                     lockSummary.StrippedEntityCount, lockSummary.AuditedViolationCount);
             }
-
-            await ClearCache(tenantId, key);
 
             _logger.LogInformation("Import of file \'{TempFile}\' completed", tempFile);
         }
@@ -300,6 +364,22 @@ public class ImportModelJob : IImportModelJob
     {
         var fileExtension = Path.GetExtension(file.Name);
         return extensions.Any(extension => string.Equals(fileExtension, extension, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private async Task ClearCacheQuietlyAsync(string tenantId, IEnumerable<string> keys)
+    {
+        foreach (var key in keys)
+        {
+            try
+            {
+                await ClearCache(tenantId, key);
+            }
+            catch (Exception e)
+            {
+                // The stream expires with the cache (one hour).
+                _logger.LogWarning(e, "Cache stream '{Key}' of tenant '{TenantId}' not deleted", key, tenantId);
+            }
+        }
     }
 
     private async Task ClearCache(string tenantId, string key)

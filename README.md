@@ -72,6 +72,10 @@ from the request that started them, and the gate never saw the upload at all bec
 route value. So any caller holding `octo_api` could stage bytes for any tenant, and the metadata
 field looked like an ownership binding while being decoration.
 
+**Upload metadata names the flow** (`TusUploadEndpoint.MissingPurposeError`): `databaseName` (restore), `archiveRtId`
+(archive data import) or `fileName` (CK/RT model file of `ImportCk-1` / `ImportRt-1`, AB#10950); a creation request
+with none of them is refused with 400.
+
 Three parts, because a route rename alone would have promised an ownership the storage did not have:
 
 - **Route** — `{tenantId}/v1/tus-upload`, registered through endpoint routing (only that overload
@@ -119,7 +123,7 @@ without it, no job is enqueued):
 | Repository dump | `POST {tenantId}/v1/jobs/dump-repository` | scope + `TenantManagement` |
 | Restore from upload | `POST {tenantId}/v1/jobs/restore-from-upload` | scope + `TenantManagement` |
 | Archive data export / import | `POST {tenantId}/v1/jobs/export-archive-data`, `.../import-archive-data-from-upload` | scope + `TenantManagement` |
-| tus upload feeding restore / import | `{tenantId}/v1/tus-upload` | scope + `TenantManagement` (`TusUploadAuthorization`) |
+| tus upload feeding restore / import | `{tenantId}/v1/tus-upload` | scope + `TenantManagement` or `DataModelManagement` (`TusUploadAuthorization`); a restore (`databaseName`) or archive import (`archiveRtId`) upload needs `TenantManagement`, a model upload (`fileName` only, `ImportCk-1` / `ImportRt-1`) holds at most 300,000,000 bytes (AB#10950) |
 | Artifact download (dump / export file) | `GET {tenantId}/v1/jobs/download`, deprecated `GET system/v1/jobs/download` | scope + `TenantManagement` |
 | Fixup script run | `POST {tenantId}/v1/jobs/run-fixup-scripts` | scope + `TenantManagement`, and `Bot:FixupScripts:Enabled` = `true` (default off: `400 FixupScriptsDisabled`, see `docs/system-bot-ck-model.md`) |
 

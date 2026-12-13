@@ -637,7 +637,7 @@ public abstract class JobsControllerBase : ControllerBase
     private async Task<IActionResult?> ValidateStagedUploadAsync(string tenantId, string tusFileId)
     {
         return await StagedUploadCheck.CheckAsync(_sharedUploads, _backupFileStorage, tenantId, tusFileId,
-                HttpContext.RequestAborted) switch
+                StagedUploadPurpose.TenantData, HttpContext.RequestAborted) switch
             {
                 StagedUploadProblem.None => null,
                 StagedUploadProblem.Incomplete => BadRequest(new InternalServerErrorDto(

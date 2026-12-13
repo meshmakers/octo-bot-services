@@ -48,13 +48,14 @@ public class SystemBotCkLanguage2Tests
     }
 
     [Test]
-    public async Task EmbeddedModel_IsSystemBot_3_9_0_OnCkLanguage2_WithTheCkV2MinEngineVersion()
+    public async Task EmbeddedModel_IsSystemBot_3_10_0_OnCkLanguage2_WithTheCkV2MinEngineVersion()
     {
         var root = await LoadEmbeddedSystemBotAsync();
 
         // 3.7.0 (AB#8445) adds TenantRepository.Dump-1, 3.8.0 (AB#8447) Restore-1 and the archive data methods, 3.9.0
-        // the ClearCacheRequired member of the restore result; still ckLanguage 2 within 3.x.
-        await Assert.That(root.ModelId.ToString()).IsEqualTo("System.Bot-3.9.0");
+        // the ClearCacheRequired member of the restore result, 3.10.0 (AB#10950) ImportCk-1, ImportFromCatalog-1, ImportRt-1
+        // and the extended restore result; still ckLanguage 2 within 3.x.
+        await Assert.That(root.ModelId.ToString()).IsEqualTo("System.Bot-3.10.0");
         await Assert.That(root.CkLanguage).IsEqualTo(2);
         // A ckLanguage 2 model always carries a minEngineVersion, so an engine without CK v2 refuses it (message 126)
         // instead of reading it as a classic model; the compiler stamps it, the sources never set it.
@@ -165,6 +166,89 @@ public class SystemBotCkLanguage2Tests
         await Assert.That(method.Result.ValueCkRecordId!.ToString()).Contains(resultRecord);
         await Assert.That((method.Errors ?? []).Select(e => e.Code).ToArray()).IsEquivalentTo(errors);
         await Assert.That((root.Records ?? []).Any(r => r.RecordId.Name == resultRecord)).IsTrue();
+    }
+
+    /// <summary>
+    ///     AB#10950 (F6.1): the import methods gate exactly as their REST endpoints (abuse cases 1-3): ImportCk-1 and
+    ///     ImportFromCatalog-1 need DataModelManagement (also with forceBreakingUpdate, which is a parameter, not a gate of
+    ///     its own); ImportRt-1 needs DataModelManagement or TenantManagement, the handler adds the caller identity.
+    /// </summary>
+    [Test]
+    [Arguments("ImportCk-1", "CkImportResult", new[] { "DataModelManagement" },
+        new[] { "UPLOAD_NOT_FOUND", "CK_MODEL_COMPILE_FAILED", "CK_SERVICE_MANAGED_MODEL", "CK_UPGRADE_BLOCKED",
+            "CK_IMPORT_INVALID", "CK_IMPORT_FAILED", "CK_IMPORT_INTERRUPTED" })]
+    [Arguments("ImportFromCatalog-1", "CkImportResult", new[] { "DataModelManagement" },
+        new[] { "CK_SERVICE_MANAGED_MODEL", "CK_SYSTEM_INCOMPATIBLE", "CK_UPGRADE_BLOCKED", "CK_CATALOG_MODEL_NOT_FOUND",
+            "CK_IMPORT_INVALID", "CK_IMPORT_FAILED", "CK_IMPORT_INTERRUPTED" })]
+    [Arguments("ImportRt-1", "RtImportResult", new[] { "DataModelManagement", "TenantManagement" },
+        new[] { "UPLOAD_NOT_FOUND", "CALLER_IDENTITY_REQUIRED", "RT_IMPORT_FAILED", "RT_IMPORT_INTERRUPTED" })]
+    public async Task TenantRepository_DeclaresTheImportMethodsWithTheRestRoles(string methodId, string resultRecord,
+        string[] roles, string[] errors)
+    {
+        var root = await LoadEmbeddedSystemBotAsync();
+
+        var type = (root.Types ?? []).Single(t => t.TypeId.Name == "TenantRepository");
+        var method = (type.Methods ?? []).SingleOrDefault(m => m.MethodId == methodId);
+        await Assert.That(method).IsNotNull();
+        await Assert.That(method!.Kind).IsEqualTo(CkMethodKindDto.Static);
+        await Assert.That(method.Execution!.Mode).IsEqualTo("async");
+        await Assert.That(method.Execution.Handler).IsEqualTo("service");
+        await Assert.That(method.Authorization!.Roles!).IsEquivalentTo(roles);
+        await Assert.That(method.Result!.ValueCkRecordId!.ToString()).Contains(resultRecord);
+        await Assert.That((method.Errors ?? []).Select(e => e.Code).ToArray()).IsEquivalentTo(errors);
+    }
+
+    /// <summary>
+    ///     AB#10950 (F6.1, criterion 2): the declared roles decide through the evaluator every method call passes
+    ///     (CkMethodAuthorizationEvaluator), for a user token and a service token of the call tenant: one allowed and one
+    ///     refused caller per method and token kind, and TenantManagement alone opens only ImportRt-1 (as the REST
+    ///     ImportRt; the REST ImportCk needs DataModelManagement).
+    /// </summary>
+    [Test]
+    [Arguments("ImportCk-1", "DataModelManagement", true)]
+    [Arguments("ImportCk-1", "TenantManagement", false)]
+    [Arguments("ImportCk-1", "UserManagement", false)]
+    [Arguments("ImportFromCatalog-1", "DataModelManagement", true)]
+    [Arguments("ImportFromCatalog-1", "TenantManagement", false)]
+    [Arguments("ImportFromCatalog-1", "UserManagement", false)]
+    [Arguments("ImportRt-1", "DataModelManagement", true)]
+    [Arguments("ImportRt-1", "TenantManagement", true)]
+    [Arguments("ImportRt-1", "UserManagement", false)]
+    public async Task ImportMethods_TheEvaluatorAllowsExactlyTheDeclaredRoles_ForUserAndServiceTokens(string methodId,
+        string role, bool allowed)
+    {
+        var root = await LoadEmbeddedSystemBotAsync();
+        var method = (root.Types ?? []).Single(t => t.TypeId.Name == "TenantRepository").Methods!
+            .Single(m => m.MethodId == methodId);
+        var evaluator = new Meshmakers.Octo.Services.Methods.Authorization.CkMethodAuthorizationEvaluator(
+            Microsoft.Extensions.Options.Options.Create(new Meshmakers.Octo.Services.Methods.Authorization.CkMethodAuthorizationOptions()));
+        var call = new Meshmakers.Octo.Services.Methods.Authorization.CkMethodCallContext("tenant-a", methodId);
+        var user = new Meshmakers.Octo.Services.Methods.Authorization.CkMethodPrincipal("user-1", [role], ["octo_api"], null, "tenant-a") { IsFromAccessToken = true };
+        var service = new Meshmakers.Octo.Services.Methods.Authorization.CkMethodPrincipal(null, [role], ["octo_api"], "client-1", "tenant-a") { IsFromAccessToken = true };
+        var withoutScope = new Meshmakers.Octo.Services.Methods.Authorization.CkMethodPrincipal("user-1", [role], [], null, "tenant-a") { IsFromAccessToken = true };
+
+        await Assert.That(evaluator.Evaluate(method.Authorization, method.Kind, null, user, call).Allowed)
+            .IsEqualTo(allowed);
+        await Assert.That(evaluator.Evaluate(method.Authorization, method.Kind, null, service, call).Allowed)
+            .IsEqualTo(allowed);
+        await Assert.That(evaluator.Evaluate(method.Authorization, method.Kind, null, withoutScope, call).Allowed)
+            .IsFalse();
+    }
+
+    /// <summary>
+    ///     AB#10950 abuse case 9: the ownership override is an optional parameter of Restore-1, whose gate stays
+    ///     TenantManagement - the role of the REST restore-from-upload endpoint that offers the same override.
+    /// </summary>
+    [Test]
+    public async Task Restore_OverrideForeignOwnership_HasTheRoleOfTheRestEndpoint()
+    {
+        var root = await LoadEmbeddedSystemBotAsync();
+
+        var type = (root.Types ?? []).Single(t => t.TypeId.Name == "TenantRepository");
+        var method = (type.Methods ?? []).Single(m => m.MethodId == "Restore-1");
+        await Assert.That((method.Parameters ?? []).Any(p => p.Name == "overrideForeignOwnership" && p.IsOptional))
+            .IsTrue();
+        await Assert.That(method.Authorization!.Roles!).IsEquivalentTo(new[] { "TenantManagement" });
     }
 
     [Test]

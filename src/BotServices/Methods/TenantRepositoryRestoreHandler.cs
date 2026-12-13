@@ -20,7 +20,7 @@ namespace Meshmakers.Octo.Backend.BotServices.Methods;
 ///         <see cref="HandleAsync" /> checks the upload (complete, not empty, of this tenant) and answers
 ///         <c>UPLOAD_NOT_FOUND</c> at once when it is not usable; otherwise it accepts. The work enqueues the <b>same
 ///         Hangfire restore job</b> the REST endpoint <c>{tenantId}/v1/jobs/restore-from-upload</c> enqueues
-///         (<see cref="IRestoreRepositoryJob.RunForOperation" />, <c>AutomaticRetry(Attempts = 0)</c>, at most once), relays
+///         (<c>IRestoreRepositoryJob.RunForOperation</c>, <c>AutomaticRetry(Attempts = 0)</c>, at most once), relays
 ///         its progress and completes with <see cref="RtRepositoryRestoreResultRecord" /> or a declared error.
 ///     </para>
 ///     <para>
@@ -67,11 +67,14 @@ public sealed class TenantRepositoryRestoreHandler(
         var databaseName = parameters.DatabaseName;
         var oldDatabaseName = string.IsNullOrWhiteSpace(parameters.OldDatabaseName) ? null : parameters.OldDatabaseName;
         var restoreArchiveData = parameters.RestoreArchiveData ?? false;
+        // AB#10950: the ownership override of the REST restore (AB#8672). The method's role (TenantManagement) equals the
+        // REST endpoint's, so no further gate applies; the job logs the override at WARN.
+        var overrideForeignOwnership = parameters.OverrideForeignOwnership ?? false;
         var subjectId = context.CallerPrincipal?.SubjectId;
         var clientId = context.CallerPrincipal?.ClientId;
 
         var problem = await StagedUploadCheck.CheckAsync(sharedUploads, backupFileStorage, tenantId, tusFileId,
-            cancellationToken);
+            StagedUploadPurpose.TenantData, cancellationToken);
         if (problem != StagedUploadProblem.None)
         {
             return CkMethodOutcome<TenantRepositoryRestoreResult>.Fail(BotJobMethodErrors.UploadNotFound,
@@ -79,19 +82,19 @@ public sealed class TenantRepositoryRestoreHandler(
         }
 
         return CkMethodOutcome<TenantRepositoryRestoreResult>.Accepted((progress, ct) =>
-            RunAsync(tenantId, databaseName, tusFileId, oldDatabaseName, restoreArchiveData, subjectId, clientId,
-                progress, ct));
+            RunAsync(tenantId, databaseName, tusFileId, oldDatabaseName, restoreArchiveData, overrideForeignOwnership,
+                subjectId, clientId, progress, ct));
     }
 
     internal async Task<CkMethodOutcome<TenantRepositoryRestoreResult>> RunAsync(string tenantId, string databaseName,
-        string tusFileId, string? oldDatabaseName, bool restoreArchiveData, string? subjectId, string? clientId,
-        ICkMethodOperationProgress progress, CancellationToken ct)
+        string tusFileId, string? oldDatabaseName, bool restoreArchiveData, bool overrideForeignOwnership,
+        string? subjectId, string? clientId, ICkMethodOperationProgress progress, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var operationId = progress.OperationId;
         var jobId = backgroundJobClient.Enqueue<IRestoreRepositoryJob>(job =>
-            job.RunForOperation(tenantId, databaseName, tusFileId, oldDatabaseName, restoreArchiveData, operationId,
-                null, BotCancellationToken.Null));
+            job.RunForOperation(tenantId, databaseName, tusFileId, oldDatabaseName, restoreArchiveData,
+                overrideForeignOwnership, operationId, null, BotCancellationToken.Null));
 
         var relay = new JobOperationRelay(jobStorage, timeProvider, logger);
         relay.RecordStart(jobId, tenantId, operationId, OperationJobParameterNames.Generic, subjectId, clientId);
@@ -113,7 +116,20 @@ public sealed class TenantRepositoryRestoreHandler(
                     ArchiveCount = summary?.ArchiveCount ?? 0,
                     FailedArchiveCount = summary?.FailedArchiveCount ?? 0,
                     SecretsToReEnterCount = summary?.SecretsToReEnterCount ?? 0,
-                    ClearCacheRequired = summary?.ClearCacheRequired ?? false
+                    ClearCacheRequired = summary?.ClearCacheRequired ?? false,
+                    // AB#10950: the details of the job API; absent (null) in a summary of an older job.
+                    FailedArchives = summary?.FailedArchives is { } failedArchives
+                        ? RtRecordLists.Of(failedArchives.Select(f => new RtRestoreFailedArchiveRecord
+                            { ArchiveRtId = f.ArchiveRtId, Reason = f.Reason ?? string.Empty }))
+                        : null,
+                    NotCheckedRollups = summary?.NotCheckedRollups is { } notChecked
+                        ? RtRecordLists.Of(notChecked.Select(n => new RtRestoreNotCheckedRollupRecord
+                        {
+                            RollupRtId = n.RollupRtId, Cause = n.Cause, Reason = n.Reason ?? string.Empty,
+                            IsBlocking = n.IsBlocking
+                        }))
+                        : null,
+                    Warnings = summary?.Warnings is { } warnings ? RtRecordLists.Of(warnings) : null
                 }
             });
         }

@@ -1,0 +1,13 @@
+$schema: https://schemas.meshmakers.cloud/construction-kit-elements.schema.json
+# AB#10950 (3.10.0, Feature AB#5706 F6.1): how TenantRepository.ImportRt-1 writes entities that exist already. The keys
+# equal the REST enum ImportStrategyDto of {tenantId}/v1/Models/ImportRt.
+enums:
+  - enumId: RtImportStrategy
+    description: "How a runtime data import writes entities whose id exists in the tenant already."
+    values:
+      - key: 0
+        name: InsertOnly
+        description: "Only new entities are inserted; an existing entity is an error of the import."
+      - key: 1
+        name: Upsert
+        description: "New entities are inserted and existing ones are updated."

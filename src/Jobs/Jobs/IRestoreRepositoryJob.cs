@@ -82,4 +82,27 @@ public interface IRestoreRepositoryJob
     Task<RestoreRepositoryResult?> RunForOperation(string tenantId, string databaseName, string tusFileId,
         string? oldDatabaseName, bool restoreArchiveData, string operationId, PerformContext? performContext,
         IBotCancellationToken? cancellationToken);
+
+    /// <summary>
+    ///     <see cref="RunForOperation(string, string, string, string?, bool, string, PerformContext?, IBotCancellationToken?)" />
+    ///     with the deliberate ownership override of the REST restore (AB#8672), for
+    ///     <c>System.Bot/TenantRepository.Restore-1</c> with <c>overrideForeignOwnership</c> (AB#10950). A separate overload,
+    ///     so a job enqueued by an older bot with the shorter signature still runs after an update.
+    /// </summary>
+    /// <param name="tenantId">The corresponding tenant id</param>
+    /// <param name="databaseName">The name of the database to restore</param>
+    /// <param name="tusFileId">The tus file id of the uploaded backup</param>
+    /// <param name="oldDatabaseName">Name of the database in the backup, when it differs.</param>
+    /// <param name="restoreArchiveData">Also restore the archive rows of an .octobak.zip backup.</param>
+    /// <param name="overrideForeignOwnership">See <see cref="Run(string, string, string, string?, bool, bool, PerformContext?, IBotCancellationToken?)" />; logged at WARN.</param>
+    /// <param name="operationId">The operation id of the method call that enqueued the job.</param>
+    /// <param name="performContext">Injected by Hangfire; pass <c>null</c> when enqueuing.</param>
+    /// <param name="cancellationToken">A cancellation token to abort the job</param>
+    /// <returns>The restore result.</returns>
+    [DisplayName("Restore repository '{1}' using tenant '{0}' (method operation {6})")]
+    [AutomaticRetry(Attempts = 0, OnAttemptsExceeded = AttemptsExceededAction.Delete)]
+    [DisableConcurrentExecution(60 * 10)] // Prevents concurrent execution
+    Task<RestoreRepositoryResult?> RunForOperation(string tenantId, string databaseName, string tusFileId,
+        string? oldDatabaseName, bool restoreArchiveData, bool overrideForeignOwnership, string operationId,
+        PerformContext? performContext, IBotCancellationToken? cancellationToken);
 }

@@ -12,10 +12,56 @@ using tusdotnet.Models.Configuration;
 namespace Meshmakers.Octo.Backend.BotServices;
 
 /// <summary>
-///     The tus upload endpoint <c>{tenantId}/v1/tus-upload</c> that feeds the restore and the archive data import.
+///     The tus upload endpoint <c>{tenantId}/v1/tus-upload</c> that feeds the restore, the archive data import and the CK/RT model import methods.
 /// </summary>
 public static class TusUploadEndpoint
 {
+    /// <summary>
+    ///     Checks that the upload metadata names the flow it feeds. The same tus endpoint serves three upload flows:
+    ///     tenant restore (<c>databaseName</c>), archive data import (<c>archiveRtId</c>, AB#4230) and the CK/RT model
+    ///     import of the methods <c>ImportCk-1</c> and <c>ImportRt-1</c> (<c>fileName</c>, AB#10950).
+    /// </summary>
+    /// <param name="metadataKeys">The metadata keys of the creation request.</param>
+    /// <returns>The refusal text, or <c>null</c> when one of the keys is present.</returns>
+    internal static string? MissingPurposeError(IEnumerable<string> metadataKeys)
+    {
+        var keys = metadataKeys as ICollection<string> ?? metadataKeys.ToList();
+        return keys.Contains(UploadPurposeMetadata.DatabaseNameKey) || keys.Contains(UploadPurposeMetadata.ArchiveRtIdKey) ||
+               keys.Contains(UploadPurposeMetadata.FileNameKey)
+            ? null
+            : "Metadata must include 'databaseName' (restore), 'archiveRtId' (archive data import) or 'fileName' (CK/RT model import)";
+    }
+
+    /// <summary>
+    ///     Checks that the caller may create an upload for the flow its metadata names (AB#10950): a restore or archive
+    ///     import upload needs <c>TenantManagement</c>; a model upload (<c>fileName</c> only) is open to every caller the
+    ///     endpoint admits (<c>DataModelManagement</c> or <c>TenantManagement</c>) and holds at most
+    ///     <see cref="UploadPurposeMetadata.RtImportMaxBytes" /> bytes, the largest file a model import reads.
+    /// </summary>
+    /// <param name="metadataKeys">The metadata keys of the creation request.</param>
+    /// <param name="uploadLength">The declared upload length (negative when deferred).</param>
+    /// <param name="mayUploadTenantData">Whether the caller holds <c>TenantManagement</c>.</param>
+    /// <returns>The status and text of the refusal, or <c>null</c> when the upload may be created.</returns>
+    internal static (System.Net.HttpStatusCode Status, string Message)? FlowRefusal(IEnumerable<string> metadataKeys,
+        long uploadLength, bool mayUploadTenantData)
+    {
+        if (UploadPurposeMetadata.IsTenantDataUpload(metadataKeys))
+        {
+            return mayUploadTenantData
+                ? null
+                : (System.Net.HttpStatusCode.Forbidden,
+                    "A restore or archive data import upload needs the tenant role TenantManagement.");
+        }
+
+        if (uploadLength < 0 || uploadLength > UploadPurposeMetadata.RtImportMaxBytes)
+        {
+            return (System.Net.HttpStatusCode.RequestEntityTooLarge,
+                $"A model upload must declare its length and hold at most {UploadPurposeMetadata.RtImportMaxBytes} bytes.");
+        }
+
+        return null;
+    }
+
     /// <summary>The route template of the endpoint.</summary>
     public const string Route = "/{tenantId:tenantId}/v1/tus-upload";
 
@@ -77,8 +123,9 @@ public static class TusUploadEndpoint
                         return;
                     }
 
-                    // Require the OctoApiFullAccess scope for write operations and (AB#4497) the tenant role
-                    // TenantManagement of the caller, like the restore / import routes this upload feeds.
+                    // Require the OctoApiFullAccess scope for write operations and (AB#4497, AB#10950) the tenant role
+                    // TenantManagement or DataModelManagement of the caller, like the restore / import routes this
+                    // upload feeds; OnBeforeCreateAsync narrows a DataModelManagement-only caller to model uploads.
                     if (!TusUploadAuthorization.MayUpload(ctx.HttpContext.User))
                     {
                         ctx.FailRequest(System.Net.HttpStatusCode.Forbidden);
@@ -86,13 +133,19 @@ public static class TusUploadEndpoint
                 },
                 OnBeforeCreateAsync = async ctx =>
                 {
-                    // Validate required metadata. The same TUS endpoint serves two upload flows:
-                    //   - tenant restore       → requires 'databaseName'
-                    //   - archive data import  → requires 'archiveRtId' (AB#4230)
                     var metadata = ctx.Metadata;
-                    if (!metadata.ContainsKey("databaseName") && !metadata.ContainsKey("archiveRtId"))
+                    var purposeError = MissingPurposeError(metadata.Keys);
+                    if (purposeError != null)
                     {
-                        ctx.FailRequest("Metadata must include either 'databaseName' (restore) or 'archiveRtId' (archive data import)");
+                        ctx.FailRequest(purposeError);
+                        return;
+                    }
+
+                    var refusal = FlowRefusal(metadata.Keys, ctx.UploadLength,
+                        TusUploadAuthorization.MayUploadTenantData(ctx.HttpContext.User));
+                    if (refusal is { } flowRefusal)
+                    {
+                        ctx.FailRequest(flowRefusal.Status, flowRefusal.Message);
                         return;
                     }
 

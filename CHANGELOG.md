@@ -2,6 +2,45 @@
 
 ## Unreleased
 
+- AB#10950 Fix: the tus endpoint admits callers with `DataModelManagement` (without `TenantManagement`) for the model
+  upload of `ImportCk-1` / `ImportRt-1`, as the REST `ImportCk` / `ImportRt` admit them; before, such a caller got 403
+  on the upload (and so on the CLI and MCP imports). Such a caller can only create a model upload (metadata `fileName`
+  without `databaseName`/`archiveRtId`, at most 300,000,000 bytes); the restore and the archive import refuse a model
+  upload as their input (`StagedUploadPurpose.TenantData`, answered as not found). Tests: `UploadCreation_PerRoleAndFlow`,
+  `ModelOnlyUpload_IsRefusedAsTenantData_AndAcceptedAsModelImport`.
+- AB#10950 New: `ImportCk-1` refuses an upload above 30,000,000 bytes and `ImportRt-1` one above 300,000,000 bytes with
+  `UPLOAD_NOT_FOUND` reason `too-large`, before anything is copied (REST parity: the Kestrel limit of `ImportCk`, the
+  `RequestSizeLimit` of `ImportRt`).
+- AB#10950 Test: the declared roles of `ImportCk-1`, `ImportFromCatalog-1` and `ImportRt-1` allow and refuse user and
+  service tokens through `CkMethodAuthorizationEvaluator` (`ImportMethods_TheEvaluatorAllowsExactlyTheDeclaredRoles_*`).
+- AB#10950 Fix: a failed job of a job method (`CK_IMPORT_FAILED`, `RT_IMPORT_FAILED`, `RESTORE_FAILED`,
+  `ARCHIVE_*_FAILED`) carries the error parameter `message` with the job's exception message (at most 2000 characters),
+  as the REST job status returns it; before, the method only named the job id. Found on the lane stack (a model compiled
+  against an older System). Tests: `ImportCk_Work_FailedJob_*`.
+- AB#10950 Fix: the tus endpoint `{tenantId}/v1/tus-upload` accepts the model file upload of `ImportCk-1` / `ImportRt-1`
+  (metadata `fileName`, as the SDK sends it); before, it refused every upload without `databaseName` or `archiveRtId` with
+  400, so the import methods could not get a `tusFileId`. Found on the lane stack. Tests: `TusUploadMetadataTests`.
+- AB#10950 New: a `CK_MODEL_COMPILE_FAILED` refusal of `ImportCk-1` carries the error parameters `errors`, `warnings`
+  (JSON, every finding with the members of the REST refusal) and `fileName` next to `details`. Additive.
+- AB#10950 New: a `CK_UPGRADE_BLOCKED` refusal of `ImportCk-1` / `ImportFromCatalog-1` carries the error parameters
+  `blockers` and `updateSet` (JSON, the members of the REST refusal) next to `details`, so method callers print the same
+  blocker list as after a REST refusal. Additive.
+- AB#10950 New (Feature AB#5706 F6.1): handlers of `ImportCk-1`, `ImportFromCatalog-1` and `ImportRt-1`. They enqueue the
+  REST job type through the new operation variants `IImportModelJob.ImportCkForOperationAsync` /
+  `ImportRtForOperationAsync` (no retry, at most once, cache streams cleared whatever the outcome). The CK methods queue the
+  job only after the asset repository accepted the import (`CkImportPreCheckRequest`) and only with the keys it answered;
+  the upload and the staging key are deleted whatever the answer. `ImportRt-1` passes subject, roles, client id and principal
+  kind as REST and refuses a caller without `sub`. Docs: `docs/repository-methods.md`. Tests:
+  `TenantRepositoryImportHandlerTests`, `ImportModelJobForOperationTests`.
+
+- AB#10950 New (System.Bot 3.10.0, Feature AB#5706 F6.1): `TenantRepository` declares `ImportCk-1`,
+  `ImportFromCatalog-1` and `ImportRt-1` (roles as the REST endpoints; handlers follow in the same Feature), and
+  `Restore-1` gets the optional `overrideForeignOwnership` (gate `TenantManagement`, as REST) and the result members
+  `failedArchives`, `notCheckedRollups` and `warnings` with the rules of the job API, so octo-cli and MCP can report a
+  restore through the method exactly as through `system/v1/jobs`. Docs: `docs/repository-methods.md`. Tests:
+  `TenantRepositoryJobMethodHandlerTests.Restore_*`, `JobsForOperationTests.RestoreSummary_*`,
+  `SystemBotCkLanguage2Tests`.
+
 - AB#10868 Fix (breaking: fixup scripts are off by default): `RunFixupScripts` runs no fixup script unless the operator
   sets `Bot:FixupScripts:Enabled` to `true` (environment `OCTO_BOT__FIXUPSCRIPTS__ENABLED`, chart value
   `services.bot.fixupScripts.enabled`). A fixup script runs with the service's MongoDB admin account, so a `Fixup` written

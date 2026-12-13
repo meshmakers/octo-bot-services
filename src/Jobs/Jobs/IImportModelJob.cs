@@ -1,5 +1,6 @@
 using Meshmakers.Octo.Runtime.Contracts;
 using Hangfire;
+using Hangfire.Server;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb;
 using Meshmakers.Octo.Runtime.Contracts.Exchange;
 
@@ -15,6 +16,8 @@ namespace Meshmakers.Octo.Backend.Jobs.Jobs;
 ///     model (<see cref="ServiceManagedCkModelImportRefusedException" />, code <c>CK_SERVICE_MANAGED_MODEL</c>) is not
 ///     retried: the refusal is final, the job goes to <c>Failed</c> at once. Runtime imports are not retried by
 ///     Hangfire because their import strategies are not idempotent; they only repeat the cache lookup in-process.
+///     The variants for method operations (<c>…ForOperationAsync</c>, AB#10950) are never retried and run at most once
+///     (<see cref="Operations.OperationJobGuard" />); they clear their cache streams whatever the outcome.
 /// </remarks>
 public interface IImportModelJob
 {
@@ -153,4 +156,43 @@ public interface IImportModelJob
     Task ImportRtAsync(string tenantId, ImportStrategy importStrategy, string key, string? initiatedBySubjectId,
         RtPrincipalKind initiatedByPrincipalKind, IReadOnlyList<string>? initiatedByRoleNames,
         string? initiatedByClientId, IBotCancellationToken? cancellationToken);
+
+    /// <summary>
+    ///     Imports the CK models the asset repository judged for the asynchronous methods
+    ///     <c>System.Bot/TenantRepository.ImportCk-1</c> and <c>ImportFromCatalog-1</c> (AB#10950), in the given order, as
+    ///     <see cref="ImportCkBatchAsync" /> does. The job runs <b>at most once</b>: a second start (Hangfire requeues a job
+    ///     whose server stopped) and a start after the operation was ended are refused without importing anything. The
+    ///     cache streams of <paramref name="keys" /> are cleared whatever the outcome (there is no retry that needs them).
+    /// </summary>
+    /// <param name="tenantId">The corresponding tenant id</param>
+    /// <param name="keys">Cache keys the pre-check of the asset repository answered, in import order</param>
+    /// <param name="operationId">The operation id of the method call that enqueued the job</param>
+    /// <param name="performContext">Injected by Hangfire; pass <c>null</c> when enqueuing</param>
+    /// <param name="cancellationToken">A cancellation token to abort the job</param>
+    [JobDisplayName("Importing ConstructionKit Metadata to tenant '{0}' (method operation {2})")]
+    [AutomaticRetry(Attempts = 0, OnAttemptsExceeded = AttemptsExceededAction.Fail)]
+    Task ImportCkForOperationAsync(string tenantId, List<string> keys, string operationId,
+        PerformContext? performContext, IBotCancellationToken? cancellationToken);
+
+    /// <summary>
+    ///     Imports runtime data for the asynchronous method <c>System.Bot/TenantRepository.ImportRt-1</c> (AB#10950) on
+    ///     behalf of the caller, as the overload with the client id does, and runs <b>at most once</b> (see
+    ///     <see cref="ImportCkForOperationAsync" />). The cache stream is cleared whatever the outcome.
+    /// </summary>
+    /// <param name="tenantId">The corresponding tenant</param>
+    /// <param name="importStrategy">The import strategy to use</param>
+    /// <param name="key">The key definition in redis</param>
+    /// <param name="initiatedBySubjectId">Subject id of the caller (required by the method)</param>
+    /// <param name="initiatedByPrincipalKind">Kind of the caller, derived by the handler from its token</param>
+    /// <param name="initiatedByRoleNames">Role names of the caller from its token</param>
+    /// <param name="initiatedByClientId">The <c>client_id</c> of the caller's token; grants nothing</param>
+    /// <param name="operationId">The operation id of the method call that enqueued the job</param>
+    /// <param name="performContext">Injected by Hangfire; pass <c>null</c> when enqueuing</param>
+    /// <param name="cancellationToken">A cancellation token to abort the job</param>
+    [JobDisplayName("Importing Runtime Metadata to tenant '{0}' (method operation {7})")]
+    [AutomaticRetry(Attempts = 0, OnAttemptsExceeded = AttemptsExceededAction.Fail)]
+    Task ImportRtForOperationAsync(string tenantId, ImportStrategy importStrategy, string key,
+        string initiatedBySubjectId, RtPrincipalKind initiatedByPrincipalKind,
+        IReadOnlyList<string> initiatedByRoleNames, string? initiatedByClientId, string operationId,
+        PerformContext? performContext, IBotCancellationToken? cancellationToken);
 }

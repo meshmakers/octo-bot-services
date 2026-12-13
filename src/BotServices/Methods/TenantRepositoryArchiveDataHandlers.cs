@@ -158,7 +158,7 @@ public sealed class TenantRepositoryImportArchiveDataHandler(
         var clientId = context.CallerPrincipal?.ClientId;
 
         var problem = await StagedUploadCheck.CheckAsync(sharedUploads, backupFileStorage, tenantId, tusFileId,
-            cancellationToken);
+            StagedUploadPurpose.TenantData, cancellationToken);
         if (problem != StagedUploadProblem.None)
         {
             return CkMethodOutcome<TenantRepositoryImportArchiveDataResult>.Fail(BotJobMethodErrors.UploadNotFound,

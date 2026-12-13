@@ -36,6 +36,8 @@ types:
         - { name: databaseName, valueType: String, description: "Name of the tenant database that is restored." }
         - { name: oldDatabaseName, valueType: String, isOptional: true, description: "Name of the database in the backup, when it differs from databaseName." }
         - { name: restoreArchiveData, valueType: Boolean, isOptional: true, description: "Also restore the archive (stream data) rows of an .octobak.zip backup. Default false (MongoDB only)." }
+        # AB#10950 (3.10.0): the deliberate ownership override of the REST restore (AB#8672), same role, same semantics.
+        - { name: overrideForeignOwnership, valueType: Boolean, isOptional: true, description: "Deliberate administrator override: overwrite a tenant database that records another OctoMesh instance on the same MongoDB server as its owner while no instance registers it any more, instead of refusing it (logged at WARN). A database another instance still registers, and another instance's system database, are refused even with the override. Default false." }
       result:
         valueType: Record
         valueCkRecordId: "${this}/RepositoryRestoreResult"
@@ -82,6 +84,77 @@ types:
         - { code: ARCHIVE_IMPORT_INTERRUPTED, description: "The import job was interrupted (the bot service stopped while it ran) and is not started again; rows read before may be written." }
       authorization:
         roles: [ TenantManagement ]
+      execution:
+        handler: service
+        mode: async
+    # AB#10950 (3.10.0, Feature AB#5706 F6.1): CK and RT import and catalog import run as async methods with the same handle
+    # as the dump, so no client polls the deprecated system/v1/jobs. Each starts the same Hangfire job type as its REST
+    # endpoint, once. ImportCk-1 and ImportFromCatalog-1 queue the job only after the asset repository accepted the import
+    # (request/response pre-check: draft compile, service-managed refusal, system compatibility, tenant upgrade guard,
+    # catalog lookup) and cached the judged models; the job imports exactly those. A refusal ends the operation with its
+    # declared error and queues nothing. Roles equal the REST endpoints (ImportRt-1 always enforces its role).
+    - methodId: ImportCk-1
+      kind: Static
+      description: "Imports an uploaded construction kit model (compiled json/yaml, a zip of one, or a zip of a source ConstructionKit folder) into the tenant and returns an operation handle. The asset repository judges the file first (draft compile, service-managed models, tenant upgrade guard); progress and the job id are read through runtime.operations."
+      parameters:
+        - { name: tusFileId, valueType: String, description: "Id of the completed upload of the model file ({tenantId}/v1/tus-upload)." }
+        - { name: fileName, valueType: String, isOptional: true, description: "Original file name; its extension decides json, yaml or zip. Default: the name in the upload metadata." }
+        - { name: forceBreakingUpdate, valueType: Boolean, isOptional: true, description: "Import even if it breaks an installed model (logged at WARN with the blockers). Default false." }
+      result:
+        valueType: Record
+        valueCkRecordId: "${this}/CkImportResult"
+      errors:
+        - { code: UPLOAD_NOT_FOUND, description: "No complete, non-empty upload with this id exists for the tenant; the parameter reason says which." }
+        - { code: CK_MODEL_COMPILE_FAILED, description: "The source draft does not compile; the parameter details names the first errors, the parameters errors and warnings carry every finding as JSON with the members of the REST refusal, fileName the refused file." }
+        - { code: CK_SERVICE_MANAGED_MODEL, description: "The file holds a service-managed model (System, System.*); they are imported by the services only." }
+        - { code: CK_UPGRADE_BLOCKED, description: "The import would break an installed model and forceBreakingUpdate is not set; the parameter details names the blockers, the parameters blockers and updateSet carry them as JSON with the members of the REST refusal." }
+        - { code: CK_IMPORT_INVALID, description: "The file cannot be read as a construction kit model; the parameter message says why." }
+        - { code: CK_IMPORT_FAILED, description: "The import job failed; the parameter jobId names the job, the parameter message carries its exception message." }
+        - { code: CK_IMPORT_INTERRUPTED, description: "The import job was interrupted (the bot service stopped while it ran) and is not started again." }
+      authorization:
+        roles: [ DataModelManagement ]
+      execution:
+        handler: service
+        mode: async
+    - methodId: ImportFromCatalog-1
+      kind: Static
+      description: "Imports one or more construction kit models of a catalog into the tenant, in the given order as one job, and returns an operation handle. The asset repository judges the whole set first (service-managed models, system compatibility, tenant upgrade guard); progress and the job id are read through runtime.operations."
+      parameters:
+        - { name: catalogName, valueType: String, description: "Name of the catalog." }
+        - { name: modelIds, valueType: StringArray, description: "Model ids with version (Name-x.y.z) in import order; dependencies first." }
+        - { name: forceBreakingUpdate, valueType: Boolean, isOptional: true, description: "Import even if the set breaks an installed model (logged at WARN with the blockers). Default false." }
+      result:
+        valueType: Record
+        valueCkRecordId: "${this}/CkImportResult"
+      errors:
+        - { code: CK_SERVICE_MANAGED_MODEL, description: "A service-managed model (System, System.*) is in the set, by requested id or by catalog content; the whole set is refused." }
+        - { code: CK_SYSTEM_INCOMPATIBLE, description: "A model needs a System version the tenant does not have; the parameter message says which." }
+        - { code: CK_UPGRADE_BLOCKED, description: "The set would break an installed model and forceBreakingUpdate is not set; the parameter details names the blockers, the parameters blockers and updateSet carry them as JSON with the members of the REST refusal." }
+        - { code: CK_CATALOG_MODEL_NOT_FOUND, description: "A model is not in the catalog; the parameter message names it." }
+        - { code: CK_IMPORT_INVALID, description: "The request is not valid (no catalog name, no model id, unreadable catalog entry); the parameter message says why." }
+        - { code: CK_IMPORT_FAILED, description: "The import job failed; the parameter jobId names the job, the parameter message carries its exception message." }
+        - { code: CK_IMPORT_INTERRUPTED, description: "The import job was interrupted (the bot service stopped while it ran) and is not started again." }
+      authorization:
+        roles: [ DataModelManagement ]
+      execution:
+        handler: service
+        mode: async
+    - methodId: ImportRt-1
+      kind: Static
+      description: "Imports uploaded runtime data (entities and associations) into the tenant and returns an operation handle. The job runs with the caller's identity, roles and principal kind (data-permission write rules, blueprint locks, writeAccess blocks); progress and the job id are read through runtime.operations."
+      parameters:
+        - { name: tusFileId, valueType: String, description: "Id of the completed upload of the runtime data file ({tenantId}/v1/tus-upload)." }
+        - { name: importStrategy, valueType: Enum, valueCkEnumId: "${this}/RtImportStrategy", isOptional: true, description: "InsertOnly (default) or Upsert." }
+      result:
+        valueType: Record
+        valueCkRecordId: "${this}/RtImportResult"
+      errors:
+        - { code: UPLOAD_NOT_FOUND, description: "No complete, non-empty upload with this id exists for the tenant; the parameter reason says which." }
+        - { code: CALLER_IDENTITY_REQUIRED, description: "The caller has no subject (a client-credentials token); runtime data is imported on behalf of a person only." }
+        - { code: RT_IMPORT_FAILED, description: "The import job failed; the parameter jobId names the job, the parameter message carries its exception message." }
+        - { code: RT_IMPORT_INTERRUPTED, description: "The import job was interrupted (the bot service stopped while it ran) and is not started again; rows read before may be written." }
+      authorization:
+        roles: [ DataModelManagement, TenantManagement ]
       execution:
         handler: service
         mode: async
