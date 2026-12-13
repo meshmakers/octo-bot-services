@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- AB#10950 New: a `CK_MODEL_COMPILE_FAILED` refusal of `ImportCk-1` carries the error parameters `errors`, `warnings`
+  (JSON, every finding with the members of the REST refusal) and `fileName` next to `details`. Additive.
 - AB#10950 New: a `CK_UPGRADE_BLOCKED` refusal of `ImportCk-1` / `ImportFromCatalog-1` carries the error parameters
   `blockers` and `updateSet` (JSON, the members of the REST refusal) next to `details`, so method callers print the same
   blocker list as after a REST refusal. Additive.

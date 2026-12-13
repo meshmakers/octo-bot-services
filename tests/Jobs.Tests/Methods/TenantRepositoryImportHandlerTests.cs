@@ -234,6 +234,63 @@ public class TenantRepositoryImportHandlerTests
             .IsEqualTo("""["Basic-3.0.0"]""");
     }
 
+    // AB#10950: the members of the REST refusal's errors/warnings (CkModelValidationMessageDto, camelCase), in its order.
+    private const string RestErrorsJson =
+        "[{\"messageNumber\":42,\"level\":\"Error\",\"file\":\"types/pump.yaml\"," +
+        "\"elementPath\":\"M/Pump-1.FlowRate\",\"message\":\"Attribute FlowRate is not defined.\"," +
+        "\"parameters\":{\"attribute\":\"FlowRate\"}}]";
+
+    private const string RestWarningsJson =
+        "[{\"messageNumber\":7,\"level\":\"Warning\",\"file\":null,\"elementPath\":null," +
+        "\"message\":\"unused\",\"parameters\":{}}]";
+
+    [Test]
+    public async Task ImportCk_Work_CompileFailed_CarriesEveryFindingOfTheRestRefusal()
+    {
+        StagedUpload();
+        PreCheckAnswers(CkImportPreCheckResponse.RefuseCompileFailed("does not compile", "draft.zip",
+            [
+                new CkImportCompileFinding
+                {
+                    MessageNumber = 42, Level = "Error", File = "types/pump.yaml", ElementPath = "M/Pump-1.FlowRate",
+                    Message = "Attribute FlowRate is not defined.",
+                    Parameters = new Dictionary<string, string> { ["attribute"] = "FlowRate" }
+                }
+            ],
+            [new CkImportCompileFinding { MessageNumber = 7, Level = "Warning", Message = "unused" }],
+            ["[42] Attribute FlowRate is not defined."]));
+
+        var outcome = await CkHandler().RunAsync(Tenant, UploadId, "draft.zip", false, "user-1", null, null,
+            _progress, CancellationToken.None);
+
+        await Assert.That(outcome.Failure!.Code).IsEqualTo(CkImportPreCheckResponse.CompileFailedCode);
+        await Assert.That(outcome.Failure.Parameters[TenantRepositoryImportErrors.ErrorsParameter])
+            .IsEqualTo(RestErrorsJson);
+        await Assert.That(outcome.Failure.Parameters[TenantRepositoryImportErrors.WarningsParameter])
+            .IsEqualTo(RestWarningsJson);
+        await Assert.That(outcome.Failure.Parameters[TenantRepositoryImportErrors.FileNameParameter])
+            .IsEqualTo("draft.zip");
+        // the short texts stay for older callers
+        await Assert.That(outcome.Failure.Parameters["details"]).IsEqualTo("[42] Attribute FlowRate is not defined.");
+        await Assert.That(_enqueued).IsNull();
+    }
+
+    [Test]
+    public async Task ImportCk_Work_CompileFailedOfAnOlderAssetRepository_HasNoFindingParameters()
+    {
+        StagedUpload();
+        PreCheckAnswers(CkImportPreCheckResponse.Refuse(CkImportPreCheckResponse.CompileFailedCode, "does not compile",
+            ["[42] broken"]));
+
+        var outcome = await CkHandler().RunAsync(Tenant, UploadId, "draft.zip", false, "user-1", null, null,
+            _progress, CancellationToken.None);
+
+        await Assert.That(outcome.Failure!.Code).IsEqualTo(CkImportPreCheckResponse.CompileFailedCode);
+        await Assert.That(outcome.Failure.Parameters.ContainsKey(TenantRepositoryImportErrors.ErrorsParameter))
+            .IsFalse();
+        await Assert.That(outcome.Failure.Parameters["details"]).IsEqualTo("[42] broken");
+    }
+
     [Test]
     public async Task ImportFromCatalog_Work_UpgradeBlockedOfAnOlderAssetRepository_HasNoBlockerParameters()
     {

@@ -112,7 +112,9 @@ the operation ended imports nothing), and the job clears its cache streams whate
   `details`; `CK_UPGRADE_BLOCKED` also carries `blockers` and `updateSet` as JSON with the members of the REST refusal's
   `blockers` / `updateSet` - dependent, update, kind, subject, code, message, dependentIsInUpdateSet,
   suggestedDependentUpdate, resolveHint - so a caller prints the same blocker list as after a REST refusal; an older asset
-  repository sends no structured blockers, then only `details` is set); a code the method does not declare becomes
+  repository sends no structured blockers, then only `details` is set; `CK_MODEL_COMPILE_FAILED` also carries `errors` and
+  `warnings` as JSON with the members of the REST refusal's findings - messageNumber, level, file, elementPath, message,
+  parameters, every finding, not only the first ones of `details` - and `fileName`); a code the method does not declare becomes
   `CK_IMPORT_INVALID` with the original message. No answer is
   `CK_IMPORT_FAILED` with `reason=pre-check-unavailable`. Only an accepted answer enqueues the job, with exactly the keys of the
   answer (never the staging key or the upload). Result `CkImportResult` (`jobId`, `modelIds`).

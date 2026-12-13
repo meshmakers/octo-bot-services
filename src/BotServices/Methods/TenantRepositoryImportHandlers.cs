@@ -56,6 +56,19 @@ public static class TenantRepositoryImportErrors
     /// </summary>
     public const string BlockersParameter = "blockers";
 
+    /// <summary>
+    ///     Error parameter of <c>CK_MODEL_COMPILE_FAILED</c> (AB#10950): every compile error as a JSON array of objects
+    ///     with the members of the REST refusal's <c>errors</c> (messageNumber, level, file, elementPath, message,
+    ///     parameters), so a caller prints the same findings.
+    /// </summary>
+    public const string ErrorsParameter = "errors";
+
+    /// <summary>Error parameter of <c>CK_MODEL_COMPILE_FAILED</c> (AB#10950): every compile warning, as <see cref="ErrorsParameter" />.</summary>
+    public const string WarningsParameter = "warnings";
+
+    /// <summary>Error parameter of <c>CK_MODEL_COMPILE_FAILED</c> (AB#10950): the refused file name, as the REST <c>fileName</c>.</summary>
+    public const string FileNameParameter = "fileName";
+
     private static readonly JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web);
 
     /// <summary><see cref="BotJobMethodErrors.ReasonParameter" /> of a failed import: the pre-check did not answer.</summary>
@@ -105,6 +118,16 @@ public static class TenantRepositoryImportErrors
         {
             parameters.Add((UpdateSetParameter, JsonSerializer.Serialize(response.UpdateSet, WebJson)));
             parameters.Add((BlockersParameter, JsonSerializer.Serialize(response.Blockers, WebJson)));
+        }
+
+        if (code == CkImportPreCheckResponse.CompileFailedCode && response.CompileErrors.Count > 0)
+        {
+            parameters.Add((ErrorsParameter, JsonSerializer.Serialize(response.CompileErrors, WebJson)));
+            parameters.Add((WarningsParameter, JsonSerializer.Serialize(response.CompileWarnings, WebJson)));
+            if (!string.IsNullOrEmpty(response.FileName))
+            {
+                parameters.Add((FileNameParameter, response.FileName));
+            }
         }
 
         return CkMethodOutcome<TResult>.Fail(code, [.. parameters]);

@@ -105,7 +105,7 @@ types:
         valueCkRecordId: "${this}/CkImportResult"
       errors:
         - { code: UPLOAD_NOT_FOUND, description: "No complete, non-empty upload with this id exists for the tenant; the parameter reason says which." }
-        - { code: CK_MODEL_COMPILE_FAILED, description: "The source draft does not compile; the parameter details names the first errors." }
+        - { code: CK_MODEL_COMPILE_FAILED, description: "The source draft does not compile; the parameter details names the first errors, the parameters errors and warnings carry every finding as JSON with the members of the REST refusal, fileName the refused file." }
         - { code: CK_SERVICE_MANAGED_MODEL, description: "The file holds a service-managed model (System, System.*); they are imported by the services only." }
         - { code: CK_UPGRADE_BLOCKED, description: "The import would break an installed model and forceBreakingUpdate is not set; the parameter details names the blockers, the parameters blockers and updateSet carry them as JSON with the members of the REST refusal." }
         - { code: CK_IMPORT_INVALID, description: "The file cannot be read as a construction kit model; the parameter message says why." }
