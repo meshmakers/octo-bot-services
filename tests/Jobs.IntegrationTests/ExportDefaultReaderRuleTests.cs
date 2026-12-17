@@ -100,19 +100,13 @@ public class ExportDefaultReaderRuleTests
     }
 
     /// <summary>
-    ///     The export by query of a caller that may not read the stored query or its rows: either the export stops
-    ///     because the query is not visible (empty text), or it runs and the read filter leaves out every row.
+    ///     The export by query of a caller that may not read the stored query: the read by id applies the caller's read
+    ///     filter (AB#11227), so the stored query is not found and the export stops before it reads any row.
     /// </summary>
-    private static async Task<string> ExportByQueryOrRefusedAsync(Seed seed, RtSecurityContext caller)
+    private static async Task AssertStoredQueryNotFoundAsync(Seed seed, RtSecurityContext caller)
     {
-        try
-        {
-            return await ExportByQueryAsync(seed, caller);
-        }
-        catch (CommandExecutionFailedException e) when (e.Message.Contains("does not exist"))
-        {
-            return string.Empty;
-        }
+        var refused = await Assert.ThrowsAsync<CommandExecutionFailedException>(() => ExportByQueryAsync(seed, caller));
+        await Assert.That(refused!.Message).Contains("does not exist");
     }
 
     private static async Task<string> ExportByDeepGraphAsync(Seed seed, RtSecurityContext caller)
@@ -141,10 +135,9 @@ public class ExportDefaultReaderRuleTests
     {
         var seed = await SeedAsync();
 
-        var byQuery = await ExportByQueryOrRefusedAsync(seed, RoleLess);
+        await AssertStoredQueryNotFoundAsync(seed, RoleLess);
         var deepGraph = await ExportByDeepGraphAsync(seed, RoleLess);
 
-        await Assert.That(byQuery).DoesNotContain("Country-");
         await Assert.That(deepGraph).DoesNotContain("Continent-Europe").And.DoesNotContain("Country-");
     }
 
@@ -153,10 +146,9 @@ public class ExportDefaultReaderRuleTests
     {
         var seed = await SeedAsync();
 
-        var byQuery = await ExportByQueryOrRefusedAsync(seed, Unrelated);
+        await AssertStoredQueryNotFoundAsync(seed, Unrelated);
         var deepGraph = await ExportByDeepGraphAsync(seed, Unrelated);
 
-        await Assert.That(byQuery).DoesNotContain("Country-");
         await Assert.That(deepGraph).DoesNotContain("Continent-Europe").And.DoesNotContain("Country-");
     }
 
