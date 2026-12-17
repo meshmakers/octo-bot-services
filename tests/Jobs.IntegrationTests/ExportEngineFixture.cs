@@ -20,6 +20,9 @@ internal sealed class TestDataPermissionResolver : IDataPermissionResolver
 {
     public RtDataPolicyTable Table { get; set; } = RtDataPolicyTable.Empty;
 
+    /// <summary>The default reader rule for the next reads (AB#11227); <c>null</c> keeps the engine's AuditOnly default.</summary>
+    public RtDefaultReadPolicy? DefaultReadPolicy { get; set; }
+
     public Task<RtDataPolicyTable> GetPolicyTableAsync(IRuntimeRepository runtimeRepository)
     {
         return Task.FromResult(Table);
@@ -215,6 +218,7 @@ internal sealed class ExportEngineFixture
         Logs.Enabled = false;
         ResetGeneration++;
         Resolver.Table = RtDataPolicyTable.Empty;
+        Resolver.DefaultReadPolicy = null;
         ImportOptions.StrictMandatoryValidation = false;
         AuditTrail.Clear();
         await SystemContext.ClearSystemTenantAsync();
