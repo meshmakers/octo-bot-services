@@ -128,7 +128,8 @@ operator's way to the upgrade. octo-cli calls them with `GetIndexUpgradeState` a
 
 - **State**: per collection the number of legacy and upgraded paging indexes, decided by the index keys, and why legacy
   indexes are left (`Managed`, `ModelNotAvailable` with the model, `Orphaned`, `Unknown` when the CK metadata cannot be
-  read); the last run (empty when there was none); the pending or running job. It reads only.
+  read); the last run (empty when there was none); the pending or running job. It reads only. A tenant without any paging
+  index counts as upgraded with 0 of 0 collections: its database is empty or missing, for example after a failed restore.
 - **Start**: enqueues the job and returns its id and `isNew`. `INDEX_UPGRADE_SWITCHED_OFF` = `MaxConcurrent` is 0.
   `INDEX_UPGRADE_WINDOW_CLOSED` = only a system administrator can start now; the parameter `reason` is `window-closed` or
   `window-switched-off`.
@@ -151,7 +152,8 @@ tenant was moved or detached, its former parent can still reach it for that time
 A call that names another tenant is logged as `IndexUpgrade cross-tenant call:` (event id 970904) with the decision, the
 method, the client and the tenant of the caller and the target; never the user or the token. A refusal and a granted start
 are warnings, so they reach Dash0; a granted read stays at Information. The method audit event is written in the tenant of
-the caller and does not name the target, so this line is the record of who started another tenant.
+the caller and does not name the target, so this line is the record of who started another tenant. A caller without the
+role is refused before the service reads the parameter: that call is only in the audit event, without the target.
 
 **Do not copy this check into other methods.** The usual place is the declaration,
 `authorization.allowParentTenantAdministration`: visible in the model, a flagged change, judged by the method runtime. These
