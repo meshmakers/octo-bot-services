@@ -38,7 +38,7 @@ configuration per environment and prod rollout: `docs/index-upgrade.md`. Rules:
 - **CK imports go first**: `ImportModelJob` CK imports enter `ICkImportIndexUpgradeGate` (own yield request per import + tenant lease);
   a running upgrade stops before its next collection and is rescheduled. Embedded CK imports of other services do not pass the gate
   (90 s lock wait in the engine, which holds the lock per collection, then `TenantSetupRetryTracker`); documented remaining risk.
-  With the window closed or off the gate still works, because a system administrator can start a job: without an active job
+  With the window not enabled the gate still works, because a system administrator can start a job: without an active job
   imports run at once and side by side, and a job started meanwhile waits for them.
 - **Start by an administrator**: only a system administrator (a user token of the system tenant) builds without a window. The
   permission is a job parameter of one job (`OctoIndexUpgradeStartRequested`), never the trigger name; it survives a deferral and

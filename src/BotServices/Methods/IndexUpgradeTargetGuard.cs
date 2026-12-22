@@ -49,8 +49,6 @@ public sealed class IndexUpgradeTargetGuard(
     /// <summary>Event of every call that names another tenant than its own.</summary>
     public static readonly EventId CrossTenantCall = new(970904, "IndexUpgradeCrossTenantCall");
 
-    private const int MaxLoggedTenantLength = 100;
-
     /// <inheritdoc />
     public async Task<IndexUpgradeTarget> ResolveAsync(CkMethodRequest request, CkMethodPrincipal? principal,
         string? targetTenantId, bool changes)
@@ -71,7 +69,7 @@ public sealed class IndexUpgradeTargetGuard(
             "'{HomeTenantId}', target tenant '{TargetTenantId}'",
             granted ? "granted" : "refused", request.MethodId,
             RtLoggableCaller.ClientName(principal?.TokenClientId ?? principal?.ClientId),
-            Loggable(principal?.TokenTenantId), Loggable(target));
+            RtLoggableCaller.Name(principal?.TokenTenantId), RtLoggableCaller.Name(target));
         return granted
             ? new IndexUpgradeTarget(target, null)
             : new IndexUpgradeTarget(null, CkMethodOutcome.Fail(CkMethodErrorCodes.MethodForbidden,
@@ -103,10 +101,4 @@ public sealed class IndexUpgradeTargetGuard(
     }
 
     private static string Normalize(string tenantId) => tenantId.Trim().ToLowerInvariant();
-
-    /// <summary>The target comes from the caller: no control characters, no unbounded text in the log.</summary>
-    private static string Loggable(string? tenantId) =>
-        string.IsNullOrEmpty(tenantId)
-            ? "none"
-            : new string(tenantId.Take(MaxLoggedTenantLength).Select(c => char.IsControl(c) ? '?' : c).ToArray());
 }

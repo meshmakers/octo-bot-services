@@ -208,7 +208,8 @@ rebuild of a large collection can still take longer than the 90 s a CK import wa
   the import runs anyway and may meet the 90 s lock wait of the engine (then its retries). The wait holds a worker of the
   default queue and, like every CK import job, does not see a shutdown. CK imports of one tenant through this service now
   run one after the other (a batch holds the tenant once for all its models).
-- **While the window is closed or not enabled** the gate works too, because a system administrator can start a job then. If
+- **While the window is not enabled** the gate works too, because a system administrator can start a job then. (An enabled
+  window, open or closed, has no special case: imports take the tenant lease as described above.) If
   the tenant has no pending or running job, the import does not wait and takes no tenant lease, so imports of one tenant
   still run side by side. It only keeps its yield request until it ends, and a job started meanwhile waits for that. If the
   tenant has a job, the import goes first as described above.
@@ -396,8 +397,9 @@ What follows for production:
 3. **Follow it** with the state command: `Pending` or `Running`, then the last run with its status.
 
 **After a restore**: a restored tenant has the indexes of its backup, so an old backup brings legacy indexes back. The attach
-enqueues a job; while the window is closed or not enabled that job ends `Deferred` without a build. Read the state of the
-tenant; if collections are not upgraded and no job is pending or running, wait for the next window or start the tenant.
+enqueues a job only with `Immediate` or while a window is open. Read the state of the tenant and look at the collections: the
+last run shown can be older than the restore. If collections are not upgraded and no job is pending or running, the next
+window picks the tenant up; while the window is not enabled there is none, so a system administrator starts the tenant.
 
 ## Production rollout procedure
 

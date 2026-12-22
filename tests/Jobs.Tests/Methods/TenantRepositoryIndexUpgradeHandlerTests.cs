@@ -174,7 +174,7 @@ public class TenantRepositoryIndexUpgradeHandlerTests
 
         await StartAsync(User(Parent), Parent, Child);
         await ReadStateAsync(User(Parent), Parent, Child);
-        await StartAsync(User(Child), Child, "un\nknown" + new string('x', 500));
+        await StartAsync(User(Child), Child, "x' granted,\n\u2028target tenant 'y" + new string('x', 500));
 
         var log = _guardLog.Entries.ToArray();
         await Assert.That(log.Select(e => e.Level).ToArray())
@@ -183,7 +183,8 @@ public class TenantRepositoryIndexUpgradeHandlerTests
             $"IndexUpgrade cross-tenant call: granted, method '{SystemBotCkIds.TenantRepositoryStartIndexUpgradeMethodId}', " +
             "client 'studio' of tenant 'parent', target tenant 'child'");
         await Assert.That(log[2].Message).Contains("refused");
-        await Assert.That(log[2].Message).DoesNotContain("\n");
+        // The target cannot end its field: no quote, blank or line separator of the caller reaches the line.
+        await Assert.That(log[2].Message).Contains("target tenant 'x__granted___target_tenant__yxxx");
         await Assert.That(log[2].Message.Length).IsLessThan(400);
         await Assert.That(log.Any(e => e.Message.Contains("user-1", StringComparison.Ordinal))).IsFalse();
     }
