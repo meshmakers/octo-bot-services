@@ -62,11 +62,11 @@ public class SystemBotCkLanguage2Tests
         // The model's own minimum is pinned exactly: a higher value means every service below it can no longer import
         // System.Bot. 3.7.0 (AB#8445) raised it from 3.5.1 to 3.5.67: the async method declares execution.mode, which the
         // compiler stamps with the engine version that reads the field (AB#6925/AB#6926). 3.8.0 (AB#8447) adds methods
-        // with the same fields and keeps it. 3.11.0 raises it to 3.5.108: the index upgrade methods declare
-        // allowParentTenantAdministration, which the compiler stamps with the engine version that reads the key. A further
-        // raise of the model's own minimum is a deliberate rollout decision.
+        // with the same fields and keeps it. 3.11.0 keeps it too: the index upgrade methods do not declare
+        // allowParentTenantAdministration, which would raise it to 3.5.108. A further raise of the model's own minimum is
+        // a deliberate rollout decision: an older engine cannot load a tenant that holds the model.
         var ownMinimum = CkEngineVersion.GetRequiredMinEngineVersion(root);
-        await Assert.That(ownMinimum).IsEqualTo(CkEngineVersion.MethodCallerKeysMinEngineVersion);
+        await Assert.That(ownMinimum).IsEqualTo(CkEngineVersion.ExecutionModeMinEngineVersion);
         // The stamped value is the highest minimum of the model and its resolved System dependency (AB#10613): since
         // System 2.11.0 (AB#10583, writeAccess blocks) that is CkEngineVersion.WriteAccessMinEngineVersion, which asks nothing
         // of an engine beyond what System in the same tenant already asks. The expectation is derived from the System the
@@ -254,8 +254,9 @@ public class SystemBotCkLanguage2Tests
     }
 
     /// <summary>
-    ///     The index upgrade methods (3.11.0) are static and synchronous, need <c>TenantManagement</c> and opt in to
-    ///     parent-tenant administration in their declaration.
+    ///     The index upgrade methods (3.11.0) are static and synchronous, need <c>TenantManagement</c> and name
+    ///     another tenant only by the optional <c>targetTenantId</c>. They must not declare the caller keys, which raise the
+    ///     minimum engine.
     /// </summary>
     [Test]
     [Arguments("GetIndexUpgradeState-1", "IndexUpgradeStateResult", new string[0])]
@@ -272,7 +273,10 @@ public class SystemBotCkLanguage2Tests
         await Assert.That(method.Execution!.Handler).IsEqualTo("service");
         await Assert.That(method.Execution.Mode).IsNotEqualTo("async");
         await Assert.That(method.Authorization!.Roles!).IsEquivalentTo(new[] { "TenantManagement" });
-        await Assert.That(method.Authorization.AllowParentTenantAdministration).IsTrue();
+        await Assert.That(method.Authorization.AllowParentTenantAdministration).IsFalse();
+        await Assert.That(method.Authorization.AnyTenantCaller).IsFalse();
+        await Assert.That((method.Parameters ?? []).Select(p => $"{p.Name}|{p.IsOptional}").ToArray())
+            .IsEquivalentTo(new[] { "targetTenantId|True" });
         await Assert.That(method.Result!.ValueCkRecordId!.ToString()).Contains(resultRecord);
         await Assert.That((method.Errors ?? []).Select(e => e.Code).ToArray()).IsEquivalentTo(errors);
     }

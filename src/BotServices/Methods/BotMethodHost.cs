@@ -42,6 +42,7 @@ internal static class BotMethodHost
                 SystemBotCkIds.TenantRepositoryGetIndexUpgradeStateMethodId)
             .Handle<TenantRepositoryStartIndexUpgradeHandler>(SystemBotCkIds.TenantRepositoryStartIndexUpgradeMethodId));
         services.TryAddTransient<MethodUploadCopy>();
+        services.TryAddSingleton<IIndexUpgradeTargetGuard, IndexUpgradeTargetGuard>();
 
         // The bus is internal but not authenticated per message: the host validates the forwarded access token with the
         // authority of this service's HTTP API (issuer, signature, expiry, tenant, scope), then the declared roles.

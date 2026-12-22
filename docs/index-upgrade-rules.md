@@ -1,6 +1,6 @@
 ---
-description: Rules of the per-tenant paging index upgrade job: shape by keys, triggers, leases, incomplete runs, leftover categories, run events.
-applies_to: src/Jobs/IndexUpgrade/**, tests/Jobs.Tests/IndexUpgrade/**, src/Jobs/Jobs/ImportModelJob.cs, src/BotServices/Consumers/TenantManagementConsumer.cs
+description: "Rules of the per-tenant paging index upgrade job: shape by keys, triggers, leases, incomplete runs, leftover categories, run events."
+applies_to: ["src/Jobs/IndexUpgrade/**", "tests/Jobs.Tests/IndexUpgrade/**", "src/Jobs/Jobs/ImportModelJob.cs", "src/BotServices/Consumers/TenantManagementConsumer.cs"]
 ---
 
 # Paging index upgrade per tenant: rules
@@ -37,7 +37,17 @@ configuration per environment and prod rollout: `docs/index-upgrade.md`. Rules:
   index (when the CK metadata cannot be read it enqueues the tenant anyway). Details: "Leftover categories" in `docs/index-upgrade.md`.
 - **CK imports go first**: `ImportModelJob` CK imports enter `ICkImportIndexUpgradeGate` (own yield request per import + tenant lease);
   a running upgrade stops before its next collection and is rescheduled. Embedded CK imports of other services do not pass the gate
-  (90 s lock wait in the engine, then `TenantSetupRetryTracker`); documented remaining risk, engine fix tracked separately.
+  (90 s lock wait in the engine, which holds the lock per collection, then `TenantSetupRetryTracker`); documented remaining risk.
+  With the window closed or off the gate still works, because a system administrator can start a job: without an active job
+  imports run at once and side by side, and a job started meanwhile waits for them.
+- **Start by an administrator**: only a system administrator (a user token of the system tenant) builds without a window. The
+  permission is a job parameter of one job (`OctoIndexUpgradeStartRequested`), never the trigger name; it survives a deferral and
+  a restart and is cleared when the job ends. Tests: `TenantRepositoryIndexUpgradeHandlerTests`,
+  `IndexUpgradeIntegrationTests.WindowOff_*`.
+- **`targetTenantId` of the index upgrade methods** goes through `IndexUpgradeTargetGuard` before anything is read; a handler acts
+  only on the tenant it returns, and every refused target gets the identical answer. Do not copy the pattern: other methods
+  declare `authorization.allowParentTenantAdministration` (why these two do not: "State and start for an operator" in
+  `docs/index-upgrade.md`).
 - **Cancellation**: the job takes Hangfire's `IJobCancellationToken` (the bot's `IBotCancellationToken` is never filled by Hangfire), so a
   shutdown stops it before the next collection and Hangfire requeues it. Status writes and final reads are bounded (4 s each, together below
   Hangfire's 15 s shutdown timeout).

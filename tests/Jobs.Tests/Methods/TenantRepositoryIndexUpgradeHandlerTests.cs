@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Meshmakers.Octo.Backend.BotServices.Methods;
 using Meshmakers.Octo.Backend.Jobs.IndexUpgrade;
+using Meshmakers.Octo.Backend.Jobs.Tests.IndexUpgrade;
 using Meshmakers.Octo.ConstructionKit.Contracts;
 using Meshmakers.Octo.ConstructionKit.Contracts.DataTransferObjects;
 using Meshmakers.Octo.ConstructionKit.Contracts.ModelCatalogs;
@@ -14,6 +15,7 @@ using Meshmakers.Octo.Services.Methods.Authorization;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
@@ -37,49 +39,153 @@ public class TenantRepositoryIndexUpgradeHandlerTests
     private readonly IIndexUpgradeScheduler _scheduler = Substitute.For<IIndexUpgradeScheduler>();
     private readonly IIndexUpgradeStateReader _stateReader = Substitute.For<IIndexUpgradeStateReader>();
     private readonly ISystemContext _systemContext = Substitute.For<ISystemContext>();
+    private readonly ITenantHierarchyReader _hierarchy = Hierarchy();
+    private readonly ListLogger<IndexUpgradeTargetGuard> _guardLog = new();
 
     public TenantRepositoryIndexUpgradeHandlerTests()
     {
         _systemContext.TenantId.Returns(SystemTenant);
         _stateReader.ExistsAsync(Arg.Any<string>()).Returns(true);
+        _stateReader.ReadAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(new IndexUpgradeTenantState([], true, null, null));
         _scheduler.Start(Arg.Any<string>(), Arg.Any<bool>())
             .Returns(new IndexUpgradeStart(IndexUpgradeStartOutcome.Started, "job-1", true));
     }
 
     [Test]
-    [Arguments("own tenant", Child, Child, true)]
-    [Arguments("parent on its direct child", Parent, Child, true)]
-    [Arguments("system tenant on a child", SystemTenant, Child, true)]
-    [Arguments("system tenant on a grandchild", SystemTenant, Grandchild, true)]
-    [Arguments("system tenant on itself", SystemTenant, SystemTenant, true)]
-    [Arguments("parent on its grandchild", Parent, Grandchild, false)]
-    [Arguments("sibling", Sibling, Child, false)]
-    [Arguments("child on its parent", Child, Parent, false)]
-    [Arguments("child on the system tenant", Child, SystemTenant, false)]
-    public async Task BothMethods_ReachExactlyTheAllowedTenants(string name, string tokenTenant, string callTenant,
-        bool allowed)
+    [Arguments("own tenant, no target", Child, null, Child)]
+    [Arguments("own tenant, blank target", Child, "  ", Child)]
+    [Arguments("own tenant named", Child, Child, Child)]
+    [Arguments("own tenant, other spelling", Child, " CHILD ", Child)]
+    [Arguments("parent on its direct child", Parent, Child, Child)]
+    [Arguments("parent on its direct child, other spelling", Parent, " ChilD\t", Child)]
+    [Arguments("system tenant on a child", SystemTenant, Child, Child)]
+    [Arguments("system tenant on a grandchild", SystemTenant, Grandchild, Grandchild)]
+    [Arguments("system tenant on itself", SystemTenant, SystemTenant, SystemTenant)]
+    [Arguments("parent on its grandchild", Parent, Grandchild, null)]
+    [Arguments("sibling", Sibling, Child, null)]
+    [Arguments("sibling, other spelling", Sibling, " CHILD", null)]
+    [Arguments("child on its parent", Child, Parent, null)]
+    [Arguments("child on the system tenant", Child, SystemTenant, null)]
+    [Arguments("child on the system tenant, other spelling", Child, "OctoSystem ", null)]
+    [Arguments("unknown tenant", Parent, "unknown", null)]
+    [Arguments("unknown tenant of a system user", SystemTenant, "unknown", null)]
+    public async Task BothMethods_ReachExactlyTheAllowedTargets_AndActOnlyOnTheCheckedTenant(string name,
+        string tokenTenant, string? target, string? actsOn)
+    {
+        var start = await StartAsync(User(tokenTenant), tokenTenant, target);
+        var state = await ReadStateAsync(User(tokenTenant), tokenTenant, target);
+
+        await Assert.That(start.IsSuccess).IsEqualTo(actsOn != null).Because(name);
+        await Assert.That(state.IsSuccess).IsEqualTo(actsOn != null).Because(name);
+        // Every read, existence check and start names exactly the tenant the guard allowed; nothing at all when refused.
+        var tenants = _stateReader.ReceivedCalls().Concat(_scheduler.ReceivedCalls())
+            .Select(c => (string)c.GetArguments()[0]!).Distinct().ToArray();
+        await Assert.That(tenants).IsEquivalentTo(actsOn == null ? [] : new[] { actsOn }).Because(name);
+    }
+
+    [Test]
+    public async Task RefusedTargets_GetTheIdenticalAnswer_ThatOfAMissingRole()
+    {
+        var answers = new HashSet<string>();
+        foreach (var (home, target) in new[]
+                 {
+                     (Sibling, Child), (Parent, Grandchild), (Child, Parent), (Child, SystemTenant), (Child, "unknown"),
+                     (SystemTenant, "unknown")
+                 })
+        {
+            var failure = (await StartAsync(User(home), home, target)).Failure!;
+            answers.Add(failure.Code + "|" + string.Join(",", failure.Parameters.OrderBy(p => p.Key)));
+        }
+
+        await Assert.That(answers.Count).IsEqualTo(1);
+        var missingRole = CkMethodAuthorizationErrors.Forbidden(
+            SystemBotCkIds.TenantRepositoryStartIndexUpgradeMethodId);
+        await Assert.That(answers.Single())
+            .IsEqualTo(missingRole.Code + "|" + string.Join(",", missingRole.Parameters.OrderBy(p => p.Key)));
+    }
+
+    [Test]
+    [Arguments(Child, Child, true)]
+    [Arguments(Parent, Child, false)]
+    [Arguments(SystemTenant, Child, false)]
+    public async Task TheMethodHost_RefusesACallOnTheRouteOfAnotherTenant_AndEveryCallWithoutTheRole(string tokenTenant,
+        string callTenant, bool allowed)
     {
         foreach (var method in new[] { "GetIndexUpgradeState-1", "StartIndexUpgrade-1" })
         {
-            await Assert.That((await AuthorizeAsync(method, tokenTenant, callTenant, Role)).Allowed).IsEqualTo(allowed)
-                .Because($"{name}, {method}");
-            // Never without the role, whatever the tenant is.
-            await Assert.That((await AuthorizeAsync(method, tokenTenant, callTenant, "UserManagement")).Allowed).IsFalse()
-                .Because($"{name} without the role, {method}");
+            await Assert.That((await AuthorizeAsync(method, tokenTenant, callTenant, Role)).Allowed).IsEqualTo(allowed);
+            await Assert.That((await AuthorizeAsync(method, tokenTenant, tokenTenant, "UserManagement")).Allowed)
+                .IsFalse();
         }
     }
 
     [Test]
-    [Arguments(Sibling, Child)]
-    [Arguments(Child, Parent)]
-    [Arguments(Parent, Grandchild)]
-    public async Task RefusedTenant_GetsTheAnswerOfAMissingRole(string tokenTenant, string callTenant)
+    [Arguments(SystemTenant)]
+    [Arguments(Parent)]
+    public async Task ServiceToken_NeverReachesAnotherTenant(string home)
     {
-        var (_, _, failure) = await AuthorizeAsync("StartIndexUpgrade-1", tokenTenant, callTenant, Role);
+        // Also the client that may call every tenant: the method host admits its token on any route.
+        var service = new CkMethodPrincipal(null, [Role], ["octo_api"], "client-1", home)
+            { IsFromAccessToken = true, TokenTenantId = home, TokenClientId = "client-1" };
 
-        await Assert.That(failure!.Code).IsEqualTo(CkMethodErrorCodes.MethodForbidden);
-        await Assert.That(failure.Parameters[CkMethodErrorParameters.Reason])
-            .IsEqualTo(CkMethodAuthorizationErrors.ReasonNotAuthorized);
+        await Assert.That((await StartAsync(service, home, Child)).Failure!.Code)
+            .IsEqualTo(CkMethodErrorCodes.MethodForbidden);
+        await Assert.That((await ReadStateAsync(service, Sibling, Child)).Failure!.Code)
+            .IsEqualTo(CkMethodErrorCodes.MethodForbidden);
+        await Assert.That(_stateReader.ReceivedCalls()).IsEmpty();
+        await Assert.That(_scheduler.ReceivedCalls()).IsEmpty();
+        await Assert.That(_hierarchy.ReceivedCalls()).IsEmpty();
+    }
+
+    [Test]
+    public async Task CallerWithoutATokenOfTheCallTenant_ReachesNoOtherTenant()
+    {
+        foreach (var principal in new[] { null, User(SystemTenant), User(null) })
+        {
+            // The call runs in Parent, but the token is of another tenant, of none, or missing.
+            await Assert.That((await StartAsync(principal, Parent, Child)).Failure!.Code)
+                .IsEqualTo(CkMethodErrorCodes.MethodForbidden);
+        }
+
+        await Assert.That(_scheduler.ReceivedCalls()).IsEmpty();
+    }
+
+    [Test]
+    public async Task UnreadableHierarchy_Refuses()
+    {
+        _hierarchy.IsChildTenantAsync(Arg.Any<string>(), Arg.Any<string>())
+            .Returns<bool>(_ => throw new InvalidOperationException("no database"));
+
+        var start = await StartAsync(User(SystemTenant), SystemTenant, Child);
+        var state = await ReadStateAsync(User(Parent), Parent, Child);
+
+        await Assert.That(start.Failure!.Code).IsEqualTo(CkMethodErrorCodes.MethodForbidden);
+        await Assert.That(state.Failure!.Code).IsEqualTo(CkMethodErrorCodes.MethodForbidden);
+        await Assert.That(_stateReader.ReceivedCalls()).IsEmpty();
+        await Assert.That(_scheduler.ReceivedCalls()).IsEmpty();
+    }
+
+    [Test]
+    public async Task ForeignTarget_IsLoggedWithTheClientAndBothTenants_OwnTargetIsNot()
+    {
+        await StartAsync(User(Child), Child, null);
+        await Assert.That(_guardLog.Entries).IsEmpty();
+
+        await StartAsync(User(Parent), Parent, Child);
+        await ReadStateAsync(User(Parent), Parent, Child);
+        await StartAsync(User(Child), Child, "un\nknown" + new string('x', 500));
+
+        var log = _guardLog.Entries.ToArray();
+        await Assert.That(log.Select(e => e.Level).ToArray())
+            .IsEquivalentTo(new[] { LogLevel.Warning, LogLevel.Information, LogLevel.Warning });
+        await Assert.That(log[0].Message).IsEqualTo(
+            $"IndexUpgrade cross-tenant call: granted, method '{SystemBotCkIds.TenantRepositoryStartIndexUpgradeMethodId}', " +
+            "client 'studio' of tenant 'parent', target tenant 'child'");
+        await Assert.That(log[2].Message).Contains("refused");
+        await Assert.That(log[2].Message).DoesNotContain("\n");
+        await Assert.That(log[2].Message.Length).IsLessThan(400);
+        await Assert.That(log.Any(e => e.Message.Contains("user-1", StringComparison.Ordinal))).IsFalse();
     }
 
     [Test]
@@ -119,12 +225,14 @@ public class TenantRepositoryIndexUpgradeHandlerTests
     }
 
     [Test]
-    public async Task BothMethods_HaveNoInput_SoNoTenantCanBeNamed()
+    [Arguments(SystemTenant, true)]
+    [Arguments(Parent, false)]
+    public async Task Start_OfAForeignTarget_KeepsTheRankOfTheHomeTenant(string home, bool systemAdministrator)
     {
-        foreach (var id in new[] { "GetIndexUpgradeState-1", "StartIndexUpgrade-1" })
-        {
-            await Assert.That((await MethodAsync(id)).Parameters ?? []).IsEmpty();
-        }
+        await StartAsync(User(home), home, Child);
+
+        _scheduler.Received(1).Start(Child, systemAdministrator);
+        await Assert.That(_scheduler.ReceivedCalls().Count()).IsEqualTo(1);
     }
 
     [Test]
@@ -222,24 +330,42 @@ public class TenantRepositoryIndexUpgradeHandlerTests
     }
 
     private Task<CkMethodOutcome<TenantRepositoryGetIndexUpgradeStateResult>> ReadStateAsync() =>
-        new TenantRepositoryGetIndexUpgradeStateHandler(_stateReader).HandleAsync(
+        ReadStateAsync(User(Child), Child, null);
+
+    private Task<CkMethodOutcome<TenantRepositoryGetIndexUpgradeStateResult>> ReadStateAsync(
+        CkMethodPrincipal? principal, string callTenant, string? target) =>
+        new TenantRepositoryGetIndexUpgradeStateHandler(_stateReader, Guard()).HandleAsync(
             new CkMethodContext<TenantRepositoryGetIndexUpgradeStateParameters>(
-                Request(SystemBotCkIds.TenantRepositoryGetIndexUpgradeStateMethodId, null),
-                new TenantRepositoryGetIndexUpgradeStateParameters()) { CallerPrincipal = User(Child) },
+                Request(SystemBotCkIds.TenantRepositoryGetIndexUpgradeStateMethodId, null, callTenant),
+                new TenantRepositoryGetIndexUpgradeStateParameters { TargetTenantId = target })
+                { CallerPrincipal = principal },
             CancellationToken.None);
 
-    private TenantRepositoryStartIndexUpgradeHandler StartHandler() => new(_scheduler, _stateReader, _systemContext,
+    private Task<CkMethodOutcome<TenantRepositoryStartIndexUpgradeResult>> StartAsync(CkMethodPrincipal? principal,
+        string callTenant, string? target) =>
+        StartHandler().HandleAsync(
+            new CkMethodContext<TenantRepositoryStartIndexUpgradeParameters>(
+                Request(SystemBotCkIds.TenantRepositoryStartIndexUpgradeMethodId, null, callTenant),
+                new TenantRepositoryStartIndexUpgradeParameters { TargetTenantId = target })
+                { CallerPrincipal = principal },
+            CancellationToken.None);
+
+    private IndexUpgradeTargetGuard Guard() => new(_hierarchy, _guardLog);
+
+    private TenantRepositoryStartIndexUpgradeHandler StartHandler() => new(_scheduler, _stateReader, Guard(), _systemContext,
         NullLogger<TenantRepositoryStartIndexUpgradeHandler>.Instance);
 
-    private static CkMethodPrincipal User(string tokenTenant) =>
-        new("user-1", [Role], ["octo_api"], null, Child) { IsFromAccessToken = true, TokenTenantId = tokenTenant };
+    private static CkMethodPrincipal User(string? tokenTenant) =>
+        new("user-1", [Role], ["octo_api"], null, Child)
+            { IsFromAccessToken = true, TokenTenantId = tokenTenant, TokenClientId = "studio" };
 
     private static CkMethodContext<TenantRepositoryStartIndexUpgradeParameters> StartContext(
         CkMethodPrincipal? principal, CkMethodCaller? caller = null) =>
         new(Request(SystemBotCkIds.TenantRepositoryStartIndexUpgradeMethodId, caller),
             new TenantRepositoryStartIndexUpgradeParameters()) { CallerPrincipal = principal };
 
-    private static CkMethodRequest Request(string methodId, CkMethodCaller? caller) => new(Child)
+    private static CkMethodRequest Request(string methodId, CkMethodCaller? caller,
+        string callTenant = Child) => new(callTenant)
     {
         InvocationId = Guid.NewGuid(), MethodId = methodId, CkTypeId = "System.Bot/TenantRepository",
         DeadlineUtc = DateTime.UtcNow.AddSeconds(15), Caller = caller
@@ -264,15 +390,6 @@ public class TenantRepositoryIndexUpgradeHandlerTests
             : SystemBotCkIds.TenantRepositoryGetIndexUpgradeStateMethodId;
         var definitions = Substitute.For<ICkMethodAuthorizationDefinitionSource>();
         definitions.Find(callTenant, Arg.Any<string>(), Arg.Any<string>()).Returns(declaration);
-        var hierarchy = Substitute.For<ITenantHierarchyReader>();
-        hierarchy.IsChildTenantAsync(Arg.Any<string>(), Arg.Any<string>()).Returns(call =>
-            (call.ArgAt<string>(0), call.ArgAt<string>(1)) switch
-            {
-                (SystemTenant, SystemTenant) => false,
-                (SystemTenant, _) => true,
-                (Parent, Child) or (Parent, Sibling) or (Child, Grandchild) => true,
-                _ => false
-            });
         var services = new ServiceCollection();
         services.AddLogging();
         var environment = Substitute.For<IHostEnvironment>();
@@ -280,7 +397,7 @@ public class TenantRepositoryIndexUpgradeHandlerTests
         services.AddSingleton(environment);
         services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
         services.AddSingleton(definitions);
-        services.AddSingleton(hierarchy);
+        services.AddSingleton(Hierarchy());
         services.AddCkMethodCallerTokenValidation();
         services.Configure<CkMethodTokenOptions>(o =>
         {
@@ -300,6 +417,20 @@ public class TenantRepositoryIndexUpgradeHandlerTests
             declaration.Authorization, declaration.Kind, null, result.Principal,
             new CkMethodCallContext(callTenant, qualified));
         return (decision.Allowed, result.Principal, null);
+    }
+
+    /// <summary>The registry: one level for an ordinary parent, every registered tenant for the system tenant.</summary>
+    private static ITenantHierarchyReader Hierarchy()
+    {
+        var hierarchy = Substitute.For<ITenantHierarchyReader>();
+        hierarchy.IsChildTenantAsync(Arg.Any<string>(), Arg.Any<string>()).Returns(call =>
+            (call.ArgAt<string>(0), call.ArgAt<string>(1)) switch
+            {
+                (SystemTenant, Parent or Child or Sibling or Grandchild) => true,
+                (Parent, Child) or (Parent, Sibling) or (Child, Grandchild) => true,
+                _ => false
+            });
+        return hierarchy;
     }
 
     /// <summary>An unsigned JWT of a user.</summary>

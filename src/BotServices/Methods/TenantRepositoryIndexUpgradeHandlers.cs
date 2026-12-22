@@ -7,11 +7,13 @@ using Meshmakers.Octo.Services.Methods.Authorization;
 namespace Meshmakers.Octo.Backend.BotServices.Methods;
 
 /// <summary>
-///     Handler of <c>System.Bot/TenantRepository.GetIndexUpgradeState-1</c>: the paging index upgrade of the tenant of the
-///     call, read from the index keys, the last-run record and the job storage. Never writes. The method host enforces role
-///     and tenant of the caller before.
+///     Handler of <c>System.Bot/TenantRepository.GetIndexUpgradeState-1</c>: the paging index upgrade of one tenant, read
+///     from the index keys, the last-run record and the job storage. Never writes. The method host enforces the role and the
+///     tenant of the call before, <see cref="IIndexUpgradeTargetGuard" /> the target.
 /// </summary>
-public sealed class TenantRepositoryGetIndexUpgradeStateHandler(IIndexUpgradeStateReader stateReader)
+public sealed class TenantRepositoryGetIndexUpgradeStateHandler(
+    IIndexUpgradeStateReader stateReader,
+    IIndexUpgradeTargetGuard targetGuard)
     : ICkMethodHandler<TenantRepositoryGetIndexUpgradeStateParameters, TenantRepositoryGetIndexUpgradeStateResult>
 {
     /// <summary><c>JobState</c> of a job that waits for its start or its next try.</summary>
@@ -27,7 +29,14 @@ public sealed class TenantRepositoryGetIndexUpgradeStateHandler(IIndexUpgradeSta
     public async Task<CkMethodOutcome<TenantRepositoryGetIndexUpgradeStateResult>> HandleAsync(
         CkMethodContext<TenantRepositoryGetIndexUpgradeStateParameters> context, CancellationToken cancellationToken)
     {
-        var state = await stateReader.ReadAsync(context.TenantId, cancellationToken);
+        var target = await targetGuard.ResolveAsync(context.Request, context.CallerPrincipal,
+            context.Parameters.TargetTenantId, false);
+        if (target.TenantId is not { } tenantId)
+        {
+            return CkMethodOutcome<TenantRepositoryGetIndexUpgradeStateResult>.Fail(target.Refusal!);
+        }
+
+        var state = await stateReader.ReadAsync(tenantId, cancellationToken);
         if (state == null)
         {
             return CkMethodOutcome<TenantRepositoryGetIndexUpgradeStateResult>.TargetNotFound();
@@ -77,13 +86,14 @@ public sealed class TenantRepositoryGetIndexUpgradeStateHandler(IIndexUpgradeSta
 }
 
 /// <summary>
-///     Handler of <c>System.Bot/TenantRepository.StartIndexUpgrade-1</c>: enqueues the paging index upgrade of the tenant of
-///     the call and answers at once with the job. While the schedule does not build (window closed or switched off) only a
+///     Handler of <c>System.Bot/TenantRepository.StartIndexUpgrade-1</c>: enqueues the paging index upgrade of one tenant
+///     and answers at once with the job. While the schedule does not build (window closed or switched off) only a
 ///     system administrator can start (<see cref="IsSystemAdministrator" />).
 /// </summary>
 public sealed class TenantRepositoryStartIndexUpgradeHandler(
     IIndexUpgradeScheduler scheduler,
     IIndexUpgradeStateReader stateReader,
+    IIndexUpgradeTargetGuard targetGuard,
     ISystemContext systemContext,
     ILogger<TenantRepositoryStartIndexUpgradeHandler> logger)
     : ICkMethodHandler<TenantRepositoryStartIndexUpgradeParameters, TenantRepositoryStartIndexUpgradeResult>
@@ -106,7 +116,13 @@ public sealed class TenantRepositoryStartIndexUpgradeHandler(
     public async Task<CkMethodOutcome<TenantRepositoryStartIndexUpgradeResult>> HandleAsync(
         CkMethodContext<TenantRepositoryStartIndexUpgradeParameters> context, CancellationToken cancellationToken)
     {
-        var tenantId = context.TenantId;
+        var target = await targetGuard.ResolveAsync(context.Request, context.CallerPrincipal,
+            context.Parameters.TargetTenantId, true);
+        if (target.TenantId is not { } tenantId)
+        {
+            return CkMethodOutcome<TenantRepositoryStartIndexUpgradeResult>.Fail(target.Refusal!);
+        }
+
         if (!await stateReader.ExistsAsync(tenantId))
         {
             return CkMethodOutcome<TenantRepositoryStartIndexUpgradeResult>.TargetNotFound();
