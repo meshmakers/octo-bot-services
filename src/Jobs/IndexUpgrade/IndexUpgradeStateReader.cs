@@ -46,7 +46,7 @@ public class IndexUpgradeStateReader(
     public async Task<IndexUpgradeTenantState?> ReadAsync(string tenantId, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(tenantId);
-        if (await FindAsync(tenantId) is not { } tenant)
+        if (await FindDatabaseAsync(tenantId) is not { } databaseName)
         {
             return null;
         }
@@ -54,11 +54,11 @@ public class IndexUpgradeStateReader(
         // The job first: a run that ends during the reads then shows as running with its indexes upgraded, never as a
         // tenant with legacy indexes and no job although a job is there.
         var activeJob = coordination.GetActiveJob(tenantId);
-        var collections = await inspector.GetPagingIndexesAsync(tenant.DatabaseName, cancellationToken);
+        var collections = await inspector.GetPagingIndexesAsync(databaseName, cancellationToken);
         var legacy = collections.SelectMany(c => c.Legacy).ToList();
         var classification = legacy.Count == 0
             ? null
-            : await TryClassifyAsync(tenant.DatabaseName, legacy, cancellationToken);
+            : await TryClassifyAsync(databaseName, legacy, cancellationToken);
         var lastRun = await runStore.GetAsync(tenantId, cancellationToken);
         return new IndexUpgradeTenantState(collections.Select(c => Describe(c, classification)).ToList(),
             legacy.Count == 0 || classification != null, lastRun, activeJob);
@@ -68,13 +68,26 @@ public class IndexUpgradeStateReader(
     public async Task<bool> ExistsAsync(string tenantId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(tenantId);
-        return await FindAsync(tenantId) != null;
+        return await FindDatabaseAsync(tenantId) != null;
     }
 
-    private async Task<ITenantContext?> FindAsync(string tenantId) =>
-        string.Equals(tenantId, systemContext.TenantId, StringComparison.OrdinalIgnoreCase)
-            ? systemContext
-            : await systemContext.TryFindTenantContextAsync(tenantId);
+    /// <summary>
+    ///     The database of the tenant from the system registry, null when the tenant is not registered. Never through
+    ///     <see cref="ISystemContext.TryFindTenantContextAsync" />: that call writes into the tenant (CK model imports,
+    ///     ownership marker) and so also creates a missing database.
+    /// </summary>
+    private async Task<string?> FindDatabaseAsync(string tenantId)
+    {
+        if (string.Equals(tenantId, systemContext.TenantId, StringComparison.OrdinalIgnoreCase))
+        {
+            return systemContext.DatabaseName;
+        }
+
+        using var adminSession = await systemContext.GetAdminSessionAsync();
+        var tenants = await systemContext.GetAllTenantsAsync(adminSession);
+        return tenants.Items
+            .FirstOrDefault(t => string.Equals(t.TenantId, tenantId, StringComparison.OrdinalIgnoreCase))?.DatabaseName;
+    }
 
     private static IndexUpgradeCollectionState Describe(CollectionPagingIndexes collection,
         LegacyIndexClassification? classification)

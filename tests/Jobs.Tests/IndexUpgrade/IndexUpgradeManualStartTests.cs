@@ -7,6 +7,7 @@ using Meshmakers.Octo.Backend.Jobs.IndexUpgrade;
 using Meshmakers.Octo.ConstructionKit.Contracts.DataTransferObjects;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb.Repositories;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb;
+using Meshmakers.Octo.Runtime.Contracts.Repositories.Query;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
@@ -43,6 +44,12 @@ public class IndexUpgradeManualStartTests
             return $"job-{_created.Count}";
         });
         _systemContext.TenantId.Returns("system");
+        _systemContext.DatabaseName.Returns("db-system");
+        _systemContext.GetAdminSessionAsync().Returns(_ => Substitute.For<IOctoAdminSession>());
+        var registry = Substitute.For<IResultSet<OctoTenant>>();
+        registry.Items.Returns([new OctoTenant("other", "db-other"), new OctoTenant(TenantId, DatabaseName)]);
+        _systemContext.GetAllTenantsAsync(Arg.Any<IOctoAdminSession>(), Arg.Any<int?>(), Arg.Any<int?>())
+            .Returns(registry);
         _systemContext.TryFindTenantContextAsync(TenantId).Returns(_tenant);
         _tenant.TenantId.Returns(TenantId);
         _tenant.DatabaseName.Returns(DatabaseName);
@@ -320,11 +327,23 @@ public class IndexUpgradeManualStartTests
     [Test]
     public async Task State_UnknownTenant_IsNull()
     {
-        _systemContext.TryFindTenantContextAsync("gone").Returns((ITenantContext?)null);
-
         await Assert.That(await StateReader().ReadAsync("gone")).IsNull();
         await Assert.That(await StateReader().ExistsAsync("gone")).IsFalse();
         await Assert.That(await StateReader().ExistsAsync("SYSTEM")).IsTrue();
+        await Assert.That(await StateReader().ExistsAsync("Tenant-A")).IsTrue();
+    }
+
+    [Test]
+    [Arguments(TenantId)]
+    [Arguments("system")]
+    [Arguments("gone")]
+    public async Task State_AndExists_NeverResolveTheTenant_BecauseThatWritesIntoIt(string tenantId)
+    {
+        await StateReader().ReadAsync(tenantId);
+        await StateReader().ExistsAsync(tenantId);
+
+        await _systemContext.DidNotReceiveWithAnyArgs().TryFindTenantContextAsync(default!);
+        await _systemContext.DidNotReceiveWithAnyArgs().FindTenantContextAsync(default!);
     }
 
     private void AddLegacy(params string[] names)

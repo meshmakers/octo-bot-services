@@ -116,7 +116,8 @@ token whether the caller is a system administrator.
 - **The permission to build without a window belongs to one job.** It is the Hangfire job parameter
   `OctoIndexUpgradeStartRequested`, set under the enqueue lock of the tenant, also on a job that another trigger created.
   It survives a deferral, a yield to a CK import, a retry and a restart, because the job id stays the same. It is cleared
-  when the job ends, so a later job of the tenant does not inherit it.
+  when the job ends, so a later job of the tenant does not inherit it. A job that ended `Failed` keeps it: requeued by hand
+  in the Hangfire dashboard, the same job builds without a window again.
 - **A job that meets the closed window** ends `Deferred` only after it looked for the permission under the same lock
   (`TryEndAtClosedWindow`). A start that arrives at that moment is therefore not lost.
 - The global limit and the priority of CK imports hold for such a job as for every other one.
@@ -128,7 +129,8 @@ operator's way to the upgrade. octo-cli calls them with `GetIndexUpgradeState` a
 
 - **State**: per collection the number of legacy and upgraded paging indexes, decided by the index keys, and why legacy
   indexes are left (`Managed`, `ModelNotAvailable` with the model, `Orphaned`, `Unknown` when the CK metadata cannot be
-  read); the last run (empty when there was none); the pending or running job. It reads only. A tenant without any paging
+  read); the last run (empty when there was none); the pending or running job. It reads only: the database name comes from
+  the system registry, the tenant is not resolved, because that can import CK models into it. A tenant without any paging
   index counts as upgraded with 0 of 0 collections: its database is empty or missing, for example after a failed restore.
 - **Start**: enqueues the job and returns its id and `isNew`. `INDEX_UPGRADE_SWITCHED_OFF` = `MaxConcurrent` is 0.
   `INDEX_UPGRADE_WINDOW_CLOSED` = only a system administrator can start now; the parameter `reason` is `window-closed` or
@@ -152,8 +154,10 @@ tenant was moved or detached, its former parent can still reach it for that time
 A call that names another tenant is logged as `IndexUpgrade cross-tenant call:` (event id 970904) with the decision, the
 method, the client and the tenant of the caller and the target; never the user or the token. A refusal and a granted start
 are warnings, so they reach Dash0; a granted read stays at Information. The method audit event is written in the tenant of
-the caller and does not name the target, so this line is the record of who started another tenant. A caller without the
-role is refused before the service reads the parameter: that call is only in the audit event, without the target.
+the caller and does not name the target, so this line is the record of who was let through to another tenant. `granted` is
+the permission, not a start: the start can still be refused, for example with `INDEX_UPGRADE_WINDOW_CLOSED`; the last run of
+the target tells whether it was built. A caller without the role is refused before the service reads the parameter: that call
+is only in the audit event, without the target.
 
 **Do not copy this check into other methods.** The usual place is the declaration,
 `authorization.allowParentTenantAdministration`: visible in the model, a flagged change, judged by the method runtime. These
@@ -428,12 +432,15 @@ tenant; if collections are not upgraded and no job is pending or running, wait f
    which also stops an Immediate schedule) - and roll the bot service out: the recurring job `index-upgrade-window` is
    removed at the start, pending jobs end without a build. Deleting pending jobs in the dashboard alone does not stop the
    upgrade: the next sweep enqueues them again. A rebuild in progress finishes its current collection; the rollout stops it
-   before the next one.
-7. **Stop during a window** (other tenants are hit harder than expected): switch off as in step 6. Plan for the
+   before the next one. **A job that a system administrator started goes on while the window is off**: only
+   `OCTO_INDEXUPGRADE__MAXCONCURRENT=0` stops it too.
+7. **Stop at once** (other tenants are hit harder than expected): switch off as in step 6, with
+   `OCTO_INDEXUPGRADE__MAXCONCURRENT=0` when a system administrator may have started a tenant. Plan for the
    index builds of the collection in progress to finish first (up to about 14 minutes for a collection like the largest
    staging one). The graceful restart of bot-services records the run `Interrupted` ("Restart during a job" above); the
-   requeued job defers while the window is off, and a later window completes the tenant without dropping an index before
-   its replacement exists. When the cluster is quiet again, switch the window back on (step 4) at a quieter
+   requeued job ends `Deferred` without a build, and a later window completes the tenant without dropping an index before
+   its replacement exists. When the cluster is quiet again, set `MaxConcurrent` back and switch the window on (step 4) at a
+   quieter
    `Window:Cron`.
 
 ## Tests

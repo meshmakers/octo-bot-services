@@ -42,7 +42,9 @@ configuration per environment and prod rollout: `docs/index-upgrade.md`. Rules:
   imports run at once and side by side, and a job started meanwhile waits for them.
 - **Start by an administrator**: only a system administrator (a user token of the system tenant) builds without a window. The
   permission is a job parameter of one job (`OctoIndexUpgradeStartRequested`), never the trigger name; it survives a deferral and
-  a restart and is cleared when the job ends. Tests: `TenantRepositoryIndexUpgradeHandlerTests`,
+  a restart and is cleared when the job ends, except `Failed` (a requeue by hand keeps it). With the window off only
+  `MaxConcurrent` 0 stops such a job. The state reader never resolves the tenant (that writes into it). Tests:
+  `TenantRepositoryIndexUpgradeHandlerTests`,
   `IndexUpgradeIntegrationTests.WindowOff_*`.
 - **`targetTenantId` of the index upgrade methods** goes through `IndexUpgradeTargetGuard` before anything is read; a handler acts
   only on the tenant it returns, and every refused target gets the identical answer. Do not copy the pattern: other methods
