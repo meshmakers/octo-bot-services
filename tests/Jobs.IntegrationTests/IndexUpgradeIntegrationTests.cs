@@ -331,7 +331,8 @@ public class IndexUpgradeIntegrationTests
             var runs = new MongoIndexUpgradeRunStore(_mongo);
             var name = collection.CollectionNamespace.CollectionName;
             var before = await Inspector().GetPagingIndexesAsync(tenant.DatabaseName);
-            await Assert.That(before.Single(c => c.CollectionName == name).Legacy.Count).IsEqualTo(1);
+            var stateBefore = before.Single(c => c.CollectionName == name);
+            await Assert.That(stateBefore.Legacy.Count).IsEqualTo(1);
 
             // A job of the sweep is pending; a tenant administrator is refused and gives it no permission.
             var existing = scheduler.Enqueue(tenant.TenantId, IndexUpgradeConstants.TriggerWindow).JobId;
@@ -352,7 +353,9 @@ public class IndexUpgradeIntegrationTests
                     .IsEqualTo(IndexUpgradeRunStatus.Succeeded);
                 var after = await Inspector().GetPagingIndexesAsync(tenant.DatabaseName);
                 await Assert.That(after.SelectMany(c => c.Legacy)).IsEmpty();
-                await Assert.That(after.Single(c => c.CollectionName == name).UpgradedCount).IsEqualTo(1);
+                // The other upgraded indexes of the collection come from the base type of the model's type.
+                await Assert.That(after.Single(c => c.CollectionName == name).UpgradedCount)
+                    .IsEqualTo(stateBefore.UpgradedCount + 1);
 
                 // The permission ended with the run.
                 await Assert.That(StartRequested(storage, existing)).IsEqualTo("false");
