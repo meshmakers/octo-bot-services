@@ -158,3 +158,31 @@ types:
       execution:
         handler: service
         mode: async
+    # 3.11.0: state and start of the paging index upgrade of the tenant of the call. Both are synchronous: the state is a
+    # read, the start only enqueues the job. An administrator of the parent tenant reaches the direct children
+    # (allowParentTenantAdministration), the system tenant reaches every tenant.
+    - methodId: GetIndexUpgradeState-1
+      kind: Static
+      description: "Returns the state of the paging index upgrade of the tenant: per collection whether its paging indexes are upgraded, the last run, and the pending or running job. Reads only."
+      result:
+        valueType: Record
+        valueCkRecordId: "${this}/IndexUpgradeStateResult"
+      authorization:
+        roles: [ TenantManagement ]
+        allowParentTenantAdministration: true
+      execution:
+        handler: service
+    - methodId: StartIndexUpgrade-1
+      kind: Static
+      description: "Starts the paging index upgrade of the tenant and returns the job at once. A tenant with a pending or running job keeps that job. While the build window is closed or switched off only an administrator of the system tenant can start."
+      result:
+        valueType: Record
+        valueCkRecordId: "${this}/IndexUpgradeStartResult"
+      errors:
+        - { code: INDEX_UPGRADE_WINDOW_CLOSED, description: "The build window is closed or switched off and the caller is not an administrator of the system tenant; no job was created. The parameter reason says window-closed or window-switched-off." }
+        - { code: INDEX_UPGRADE_SWITCHED_OFF, description: "The upgrade is switched off on this installation (IndexUpgrade:MaxConcurrent = 0); nobody can start it and no job was created." }
+      authorization:
+        roles: [ TenantManagement ]
+        allowParentTenantAdministration: true
+      execution:
+        handler: service

@@ -3,6 +3,12 @@ using MongoDB.Driver;
 
 namespace Meshmakers.Octo.Backend.Jobs.IndexUpgrade;
 
+/// <summary>The paging indexes of one collection, by the shape of their keys.</summary>
+/// <param name="CollectionName">The collection</param>
+/// <param name="Legacy">Its indexes in the legacy shape</param>
+/// <param name="UpgradedCount">How many of its indexes are in the upgraded shape</param>
+public sealed record CollectionPagingIndexes(string CollectionName, IReadOnlyList<LegacyIndex> Legacy, int UpgradedCount);
+
 /// <summary>
 ///     Lists the CK Ascending indexes of a tenant database that are still in the legacy shape (AB#9118), by their keys
 ///     (<see cref="LegacyIndexShape" />). Read-only: <c>listCollections</c> and <c>listIndexes</c>.
@@ -23,6 +29,13 @@ public interface ITenantIndexInspector
     /// </summary>
     Task<IReadOnlyList<(string Name, IReadOnlyList<string> Keys)>> ListIndexesAsync(string databaseName,
         string collectionName, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     The paging indexes of every collection of <paramref name="databaseName" /> that has at least one, legacy or
+    ///     upgraded, ordered by collection name.
+    /// </summary>
+    Task<IReadOnlyList<CollectionPagingIndexes>> GetPagingIndexesAsync(string databaseName,
+        CancellationToken cancellationToken = default);
 }
 
 /// <inheritdoc />
@@ -32,15 +45,31 @@ internal sealed class TenantIndexInspector(IIndexUpgradeMongoClient client) : IT
         IReadOnlyCollection<string>? collectionNames = null, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(databaseName);
+        return (await ReadAsync(databaseName, collectionNames, cancellationToken)).SelectMany(c => c.Legacy).ToList();
+    }
+
+    public async Task<IReadOnlyList<CollectionPagingIndexes>> GetPagingIndexesAsync(string databaseName,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(databaseName);
+        return (await ReadAsync(databaseName, null, cancellationToken))
+            .Where(c => c.Legacy.Count > 0 || c.UpgradedCount > 0).ToList();
+    }
+
+    private async Task<List<CollectionPagingIndexes>> ReadAsync(string databaseName,
+        IReadOnlyCollection<string>? collectionNames, CancellationToken cancellationToken)
+    {
         var database = client.GetDatabase(databaseName);
         var names = collectionNames?.ToList() ?? await ListCollectionNamesAsync(database, cancellationToken);
-        var result = new List<LegacyIndex>();
+        var result = new List<CollectionPagingIndexes>();
         foreach (var collectionName in names.Distinct(StringComparer.Ordinal).OrderBy(n => n, StringComparer.Ordinal))
         {
             cancellationToken.ThrowIfCancellationRequested();
             var indexes = await ListIndexDocumentsAsync(database, collectionName, cancellationToken);
-            result.AddRange(indexes.Where(LegacyIndexShape.IsLegacy)
-                .Select(i => new LegacyIndex(collectionName, i["name"].AsString, LegacyIndexShape.KeysOf(i))));
+            result.Add(new CollectionPagingIndexes(collectionName,
+                indexes.Where(LegacyIndexShape.IsLegacy)
+                    .Select(i => new LegacyIndex(collectionName, i["name"].AsString, LegacyIndexShape.KeysOf(i))).ToList(),
+                indexes.Count(LegacyIndexShape.IsUpgraded)));
         }
 
         return result;

@@ -48,23 +48,25 @@ public class SystemBotCkLanguage2Tests
     }
 
     [Test]
-    public async Task EmbeddedModel_IsSystemBot_3_10_0_OnCkLanguage2_WithTheCkV2MinEngineVersion()
+    public async Task EmbeddedModel_IsSystemBot_3_11_0_OnCkLanguage2_WithTheCkV2MinEngineVersion()
     {
         var root = await LoadEmbeddedSystemBotAsync();
 
         // 3.7.0 (AB#8445) adds TenantRepository.Dump-1, 3.8.0 (AB#8447) Restore-1 and the archive data methods, 3.9.0
         // the ClearCacheRequired member of the restore result, 3.10.0 (AB#10950) ImportCk-1, ImportFromCatalog-1, ImportRt-1
-        // and the extended restore result; still ckLanguage 2 within 3.x.
-        await Assert.That(root.ModelId.ToString()).IsEqualTo("System.Bot-3.10.0");
+        // and the extended restore result, 3.11.0 the index upgrade methods; still ckLanguage 2 within 3.x.
+        await Assert.That(root.ModelId.ToString()).IsEqualTo("System.Bot-3.11.0");
         await Assert.That(root.CkLanguage).IsEqualTo(2);
         // A ckLanguage 2 model always carries a minEngineVersion, so an engine without CK v2 refuses it (message 126)
         // instead of reading it as a classic model; the compiler stamps it, the sources never set it.
         // The model's own minimum is pinned exactly: a higher value means every service below it can no longer import
         // System.Bot. 3.7.0 (AB#8445) raised it from 3.5.1 to 3.5.67: the async method declares execution.mode, which the
         // compiler stamps with the engine version that reads the field (AB#6925/AB#6926). 3.8.0 (AB#8447) adds methods
-        // with the same fields and keeps it. A further raise of the model's own minimum is a deliberate rollout decision.
+        // with the same fields and keeps it. 3.11.0 raises it to 3.5.108: the index upgrade methods declare
+        // allowParentTenantAdministration, which the compiler stamps with the engine version that reads the key. A further
+        // raise of the model's own minimum is a deliberate rollout decision.
         var ownMinimum = CkEngineVersion.GetRequiredMinEngineVersion(root);
-        await Assert.That(ownMinimum).IsEqualTo(CkEngineVersion.ExecutionModeMinEngineVersion);
+        await Assert.That(ownMinimum).IsEqualTo(CkEngineVersion.MethodCallerKeysMinEngineVersion);
         // The stamped value is the highest minimum of the model and its resolved System dependency (AB#10613): since
         // System 2.11.0 (AB#10583, writeAccess blocks) that is CkEngineVersion.WriteAccessMinEngineVersion, which asks nothing
         // of an engine beyond what System in the same tenant already asks. The expectation is derived from the System the
@@ -249,6 +251,30 @@ public class SystemBotCkLanguage2Tests
         await Assert.That((method.Parameters ?? []).Any(p => p.Name == "overrideForeignOwnership" && p.IsOptional))
             .IsTrue();
         await Assert.That(method.Authorization!.Roles!).IsEquivalentTo(new[] { "TenantManagement" });
+    }
+
+    /// <summary>
+    ///     The index upgrade methods (3.11.0) are static and synchronous, need <c>TenantManagement</c> and opt in to
+    ///     parent-tenant administration in their declaration.
+    /// </summary>
+    [Test]
+    [Arguments("GetIndexUpgradeState-1", "IndexUpgradeStateResult", new string[0])]
+    [Arguments("StartIndexUpgrade-1", "IndexUpgradeStartResult",
+        new[] { "INDEX_UPGRADE_WINDOW_CLOSED", "INDEX_UPGRADE_SWITCHED_OFF" })]
+    public async Task TenantRepository_DeclaresTheIndexUpgradeMethods(string methodId, string resultRecord,
+        string[] errors)
+    {
+        var root = await LoadEmbeddedSystemBotAsync();
+
+        var method = (root.Types ?? []).Single(t => t.TypeId.Name == "TenantRepository").Methods!
+            .Single(m => m.MethodId == methodId);
+        await Assert.That(method.Kind).IsEqualTo(CkMethodKindDto.Static);
+        await Assert.That(method.Execution!.Handler).IsEqualTo("service");
+        await Assert.That(method.Execution.Mode).IsNotEqualTo("async");
+        await Assert.That(method.Authorization!.Roles!).IsEquivalentTo(new[] { "TenantManagement" });
+        await Assert.That(method.Authorization.AllowParentTenantAdministration).IsTrue();
+        await Assert.That(method.Result!.ValueCkRecordId!.ToString()).Contains(resultRecord);
+        await Assert.That((method.Errors ?? []).Select(e => e.Code).ToArray()).IsEquivalentTo(errors);
     }
 
     [Test]

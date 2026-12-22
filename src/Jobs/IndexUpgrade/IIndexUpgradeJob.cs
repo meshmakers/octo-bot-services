@@ -23,6 +23,10 @@ public static class IndexUpgradeConstants
 
     /// <inheritdoc cref="TriggerTenantCreated" />
     public const string TriggerWindow = "window";
+
+    /// <inheritdoc cref="TriggerTenantCreated" />
+    /// <remarks>Grants nothing: a start outside the window needs <see cref="IIndexUpgradeCoordination.EnqueueOnceWithStartRequest" />.</remarks>
+    public const string TriggerManual = "manual";
 }
 
 /// <summary>

@@ -1,5 +1,27 @@
 # Changelog
 
+## 3.11.0 - 2026-12-22
+
+_Required bump level: minor._
+
+### Added
+
+- `TenantRepository` gets two static synchronous methods (`handler: service`, roles `TenantManagement`,
+  `allowParentTenantAdministration: true`; AB#9301, Feature AB#10603):
+  - `GetIndexUpgradeState-1` (no parameters), result record `IndexUpgradeStateResult`: the paging index upgrade per
+    collection, the last run, and the pending or running job of the tenant;
+  - `StartIndexUpgrade-1` (no parameters), result record `IndexUpgradeStartResult` (`JobId`, `IsNew`), declared errors
+    `INDEX_UPGRADE_WINDOW_CLOSED` and `INDEX_UPGRADE_SWITCHED_OFF`.
+- Records `IndexUpgradeStateResult`, `IndexUpgradeCollection`, `IndexUpgradeLastRun`, `IndexUpgradeStartResult`;
+  attributes `IndexUpgrade.*`.
+
+### Compatibility
+
+- Additions only: no element removed or renamed, `ckLanguage` stays 2, dependency `System-[2.5,3.0)` unchanged.
+- **Minimum engine 3.5.108** (3.10.0: 3.5.71 through `System`, own minimum 3.5.67): the compiler stamps it for
+  `allowParentTenantAdministration`. An older engine refuses the model with message 126, so every service that imports
+  `System.Bot` must run on 3.5.108 or later before 3.11.0 is rolled out.
+
 ## 3.10.0 - 2026-12-13
 
 _Required bump level: minor._

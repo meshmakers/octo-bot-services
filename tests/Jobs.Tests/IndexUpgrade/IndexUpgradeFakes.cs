@@ -71,6 +71,58 @@ internal sealed class InMemoryIndexUpgradeCoordination(TimeProvider? timeProvide
         }
     }
 
+    /// <summary>The jobs a system administrator started.</summary>
+    public HashSet<string> StartRequested { get; } = [];
+
+    /// <summary>The jobs of <see cref="ActiveJobs" /> a worker executes.</summary>
+    public HashSet<string> RunningJobs { get; } = [];
+
+    public (string JobId, bool Created) EnqueueOnceWithStartRequest(string tenantId, Func<string> enqueue)
+    {
+        lock (_gate)
+        {
+            var result = EnqueueOnce(tenantId, enqueue);
+            StartRequested.Add(result.JobId);
+            return result;
+        }
+    }
+
+    public bool TryEndAtClosedWindow(string tenantId, string? jobId)
+    {
+        lock (_gate)
+        {
+            if (jobId != null && StartRequested.Contains(jobId))
+            {
+                return false;
+            }
+
+            if (jobId != null && _jobs.GetValueOrDefault(Key(tenantId)) == jobId)
+            {
+                _jobs.Remove(Key(tenantId));
+            }
+
+            return true;
+        }
+    }
+
+    public void ClearStartRequest(string jobId)
+    {
+        lock (_gate)
+        {
+            StartRequested.Remove(jobId);
+        }
+    }
+
+    public IndexUpgradeActiveJob? GetActiveJob(string tenantId)
+    {
+        lock (_gate)
+        {
+            return _jobs.TryGetValue(Key(tenantId), out var jobId) && ActiveJobs.Contains(jobId)
+                ? new IndexUpgradeActiveJob(jobId, RunningJobs.Contains(jobId))
+                : null;
+        }
+    }
+
     public (string JobId, bool Created) EnqueueOnce(string tenantId, Func<string> enqueue)
     {
         lock (_gate)
@@ -296,6 +348,21 @@ internal sealed class FakeTenantIndexes : ITenantIndexInspector, ICkCollectionRo
             IReadOnlyList<(string Name, IReadOnlyList<string> Keys)> result = _upgraded
                 .Where(u => u.Database == databaseName && u.Collection == collectionName)
                 .Select(u => (u.Name, u.Keys)).ToList();
+            return Task.FromResult(result);
+        }
+    }
+
+    public Task<IReadOnlyList<CollectionPagingIndexes>> GetPagingIndexesAsync(string databaseName,
+        CancellationToken cancellationToken = default)
+    {
+        lock (_gate)
+        {
+            var legacy = _legacy.GetValueOrDefault(databaseName, []);
+            var upgraded = _upgraded.Where(u => u.Database == databaseName).ToList();
+            IReadOnlyList<CollectionPagingIndexes> result = legacy.Select(i => i.CollectionName)
+                .Concat(upgraded.Select(u => u.Collection)).Distinct().OrderBy(c => c, StringComparer.Ordinal)
+                .Select(c => new CollectionPagingIndexes(c, legacy.Where(i => i.CollectionName == c).ToList(),
+                    upgraded.Count(u => u.Collection == c))).ToList();
             return Task.FromResult(result);
         }
     }

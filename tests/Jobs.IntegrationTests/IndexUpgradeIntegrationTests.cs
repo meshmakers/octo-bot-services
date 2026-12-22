@@ -318,6 +318,181 @@ public class IndexUpgradeIntegrationTests
         await Assert.That(engine.Upgraded).IsEquivalentTo(new[] { "tenant-r" });
     }
 
+    [Test]
+    public async Task WindowOff_SystemAdministratorStartsAJobWithAnotherTrigger_TheIndexesAreBuilt_ALaterJobIsDeferred()
+    {
+        await WithTenantAsync("ixmanual", async (tenant, collection) =>
+        {
+            await MakeLegacyAsync(collection);
+            var storage = NewStorage();
+            var coordination = new HangfireIndexUpgradeCoordination(() => storage);
+            var options = WindowOff();
+            var scheduler = NewScheduler(storage, coordination, options);
+            var runs = new MongoIndexUpgradeRunStore(_mongo);
+            var name = collection.CollectionNamespace.CollectionName;
+            var before = await Inspector().GetPagingIndexesAsync(tenant.DatabaseName);
+            await Assert.That(before.Single(c => c.CollectionName == name).Legacy.Count).IsEqualTo(1);
+
+            // A job of the sweep is pending; a tenant administrator is refused and gives it no permission.
+            var existing = scheduler.Enqueue(tenant.TenantId, IndexUpgradeConstants.TriggerWindow).JobId;
+            await Assert.That(scheduler.Start(tenant.TenantId, false).Outcome)
+                .IsEqualTo(IndexUpgradeStartOutcome.WindowSwitchedOff);
+            await Assert.That(StartRequested(storage, existing)).IsNull();
+            var start = scheduler.Start(tenant.TenantId, true);
+            await Assert.That(start)
+                .IsEqualTo(new IndexUpgradeStart(IndexUpgradeStartOutcome.Started, existing));
+            await Assert.That(coordination.GetActiveJob(tenant.TenantId))
+                .IsEqualTo(new IndexUpgradeActiveJob(existing, false));
+
+            var job = NewJob(runs, options, coordination);
+            using (NewServer(storage, "manual", job))
+            {
+                await WaitForStateAsync(storage, existing, SucceededState.StateName, TimeSpan.FromMinutes(2));
+                await Assert.That((await runs.GetAsync(tenant.TenantId))!.Status)
+                    .IsEqualTo(IndexUpgradeRunStatus.Succeeded);
+                var after = await Inspector().GetPagingIndexesAsync(tenant.DatabaseName);
+                await Assert.That(after.SelectMany(c => c.Legacy)).IsEmpty();
+                await Assert.That(after.Single(c => c.CollectionName == name).UpgradedCount).IsEqualTo(1);
+
+                // The permission ended with the run.
+                await Assert.That(StartRequested(storage, existing)).IsEqualTo("false");
+                await Assert.That(coordination.GetActiveJob(tenant.TenantId)).IsNull();
+                await MakeLegacyAsync(collection);
+                var later = scheduler.Enqueue(tenant.TenantId, IndexUpgradeConstants.TriggerWindow);
+                await Assert.That(later.Created).IsTrue();
+                await WaitForStateAsync(storage, later.JobId, SucceededState.StateName, TimeSpan.FromMinutes(2));
+            }
+
+            await Assert.That((await runs.GetAsync(tenant.TenantId))!.Status).IsEqualTo(IndexUpgradeRunStatus.Deferred);
+            await Assert.That(await Inspector().FindLegacyIndexesAsync(tenant.DatabaseName)).IsNotEmpty();
+        });
+    }
+
+    [Test]
+    public async Task WindowOff_CkImportDuringAStartedRun_TheRunStops_TheImportSucceeds_TheSameJobGoesOn()
+    {
+        await WithTenantAsync("iximport", async (tenant, collection) =>
+        {
+            await MakeLegacyAsync(collection);
+            var storage = NewStorage();
+            var coordination = new HangfireIndexUpgradeCoordination(() => storage);
+            var options = WindowOff();
+            var runs = new RecordingRuns();
+
+            // The real tenant, except that the first engine call is a rebuild that lasts until the job stops it.
+            var building = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var calls = 0;
+            var slowTenant = Substitute.For<ITenantContext>();
+            slowTenant.TenantId.Returns(tenant.TenantId);
+            slowTenant.DatabaseName.Returns(tenant.DatabaseName);
+            slowTenant.GetAdminSessionAsync().Returns(_ => tenant.GetAdminSessionAsync());
+            slowTenant.UpgradeTiebreakIndexesAsync(Arg.Any<IOctoAdminSession>(), Arg.Any<CancellationToken>())
+                .Returns(call => UpgradeAsync(call.Arg<IOctoAdminSession>(), call.Arg<CancellationToken>()));
+            async Task UpgradeAsync(IOctoAdminSession session, CancellationToken cancellationToken)
+            {
+                if (Interlocked.Increment(ref calls) == 1)
+                {
+                    building.TrySetResult();
+                    await Task.Delay(TimeSpan.FromMinutes(2), cancellationToken);
+                }
+
+                await tenant.UpgradeTiebreakIndexesAsync(session, cancellationToken);
+            }
+
+            var systemContext = Substitute.For<ISystemContext>();
+            systemContext.TenantId.Returns("system");
+            systemContext.TryFindTenantContextAsync(tenant.TenantId).Returns(slowTenant);
+            var job = new IndexUpgradeJob(NullLogger<IndexUpgradeJob>.Instance, systemContext, Inspector(),
+                new CkCollectionRootReader(_mongo), coordination, runs, options);
+            var gate = new CkImportIndexUpgradeGate(coordination, options,
+                NullLogger<CkImportIndexUpgradeGate>.Instance);
+
+            var jobId = NewScheduler(storage, coordination, options).Start(tenant.TenantId, true).JobId!;
+            using (NewServer(storage, "import", job))
+            {
+                await building.Task.WaitAsync(TimeSpan.FromMinutes(1));
+                await Assert.That(coordination.GetActiveJob(tenant.TenantId))
+                    .IsEqualTo(new IndexUpgradeActiveJob(jobId, true));
+                using (await gate.EnterAsync(tenant.TenantId, CancellationToken.None).WaitAsync(TimeSpan.FromMinutes(1)))
+                {
+                    // The run stopped with the legacy index still there; the import has the tenant for itself.
+                    await Assert.That(await Inspector().FindLegacyIndexesAsync(tenant.DatabaseName)).IsNotEmpty();
+                    await tenant.ImportCkModelAsync(Model("IxUpSecond"));
+                }
+
+                await WaitForStateAsync(storage, jobId, SucceededState.StateName, TimeSpan.FromMinutes(2));
+            }
+
+            await Assert.That(runs.Statuses).Contains(IndexUpgradeRunStatus.Deferred);
+            await Assert.That(runs.Statuses.Last()).IsEqualTo(IndexUpgradeRunStatus.Succeeded);
+            await Assert.That(await Inspector().FindLegacyIndexesAsync(tenant.DatabaseName)).IsEmpty();
+            var roots = await new CkCollectionRootReader(_mongo).GetCollectionRootsAsync(tenant.DatabaseName);
+            await Assert.That(roots.Single(r => r.ModelId == "IxUpSecond-1.0.0").State).IsEqualTo(ModelState.Available);
+        });
+    }
+
+    [Test]
+    public async Task WindowOff_ImportProcessDies_ItsRequestExpires_AndTheStartedJobBuilds()
+    {
+        var storage = NewStorage();
+        var clock = new MovableClock();
+        var coordination = new HangfireIndexUpgradeCoordination(() => storage, clock);
+        var options = WindowOff();
+        var engine = new SlowFakeEngine(TimeSpan.Zero);
+        var job = new IndexUpgradeJob(NullLogger<IndexUpgradeJob>.Instance, engine.SystemContextFor("tenant-d"), engine,
+            engine, coordination, new NoRunStore(), options);
+        var gate = new CkImportIndexUpgradeGate(coordination, options, NullLogger<CkImportIndexUpgradeGate>.Instance)
+        {
+            RenewInterval = Timeout.InfiniteTimeSpan // a dead process renews nothing and never clears its request
+        };
+        _ = await gate.EnterAsync("tenant-d", CancellationToken.None);
+        var jobId = NewScheduler(storage, coordination, options).Start("tenant-d", true).JobId!;
+
+        using (NewServer(storage, "dead-import", job))
+        {
+            await WaitForHistoryAsync(storage, [jobId], ScheduledState.StateName, TimeSpan.FromMinutes(1));
+            await Assert.That(engine.Upgraded).IsEmpty();
+
+            clock.Offset = IIndexUpgradeCoordination.YieldRequestLifetime + TimeSpan.FromSeconds(1);
+            await WaitForStateAsync(storage, jobId, SucceededState.StateName, TimeSpan.FromMinutes(2));
+        }
+
+        await Assert.That(engine.Upgraded).IsEquivalentTo(new[] { "tenant-d" });
+    }
+
+    /// <summary>The production default, with short pauses.</summary>
+    private static IOptions<IndexUpgradeOptions> WindowOff() => Options.Create(new IndexUpgradeOptions
+        { RetryDelay = TimeSpan.FromSeconds(1), PollInterval = TimeSpan.FromMilliseconds(200) });
+
+    private static IndexUpgradeScheduler NewScheduler(JobStorage storage, IIndexUpgradeCoordination coordination,
+        IOptions<IndexUpgradeOptions> options) =>
+        new(new BackgroundJobClient(storage), coordination, options, NullLogger<IndexUpgradeScheduler>.Instance);
+
+    private static string? StartRequested(JobStorage storage, string jobId)
+    {
+        using var connection = storage.GetConnection();
+        return connection.GetJobParameter(jobId, HangfireIndexUpgradeCoordination.StartRequestedParameter);
+    }
+
+    /// <summary>The system clock, moved by <see cref="Offset" />.</summary>
+    private sealed class MovableClock : TimeProvider
+    {
+        private long _offsetTicks;
+
+        public TimeSpan Offset
+        {
+            set => Interlocked.Exchange(ref _offsetTicks, value.Ticks);
+        }
+
+        public override DateTimeOffset GetUtcNow() =>
+            base.GetUtcNow() + TimeSpan.FromTicks(Interlocked.Read(ref _offsetTicks));
+    }
+
+    private IndexUpgradeJob NewJob(IIndexUpgradeRunStore runs, IOptions<IndexUpgradeOptions> options,
+        IIndexUpgradeCoordination coordination) =>
+        new(NullLogger<IndexUpgradeJob>.Instance, _fixture.SystemContext, Inspector(), new CkCollectionRootReader(_mongo),
+            coordination, runs, options);
+
     private IndexUpgradeJob NewJob(JobStorage storage, IIndexUpgradeRunStore runs) =>
         new(NullLogger<IndexUpgradeJob>.Instance, _fixture.SystemContext, Inspector(), new CkCollectionRootReader(_mongo),
             new HangfireIndexUpgradeCoordination(() => storage), runs,
@@ -565,6 +740,10 @@ public class IndexUpgradeIntegrationTests
         public Task<IReadOnlyList<(string Name, IReadOnlyList<string> Keys)>> ListIndexesAsync(string databaseName,
             string collectionName, CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<(string Name, IReadOnlyList<string> Keys)>>([]);
+
+        public Task<IReadOnlyList<CollectionPagingIndexes>> GetPagingIndexesAsync(string databaseName,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<CollectionPagingIndexes>>([]);
 
         /// <summary>RtEntity_X is the collection root of an Available model (AB#9322).</summary>
         public Task<IReadOnlyList<CkCollectionRoot>> GetCollectionRootsAsync(string databaseName,

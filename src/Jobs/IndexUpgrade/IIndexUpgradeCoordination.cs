@@ -1,5 +1,10 @@
 namespace Meshmakers.Octo.Backend.Jobs.IndexUpgrade;
 
+/// <summary>The job of a tenant that is enqueued, scheduled, awaiting or processing.</summary>
+/// <param name="JobId">The Hangfire job id</param>
+/// <param name="IsRunning">True while a worker executes it, false while it waits for its start or its next try</param>
+public sealed record IndexUpgradeActiveJob(string JobId, bool IsRunning);
+
 /// <summary>
 ///     The state the index upgrade shares across all bot replicas (AB#9118), kept in the shared Hangfire job storage:
 ///     the global limit, the per-tenant lease, the job of each tenant (dedupe), the yield request of a CK import and the
@@ -33,6 +38,28 @@ public interface IIndexUpgradeCoordination
     ///     Serialized per tenant across replicas.
     /// </summary>
     (string JobId, bool Created) EnqueueOnce(string tenantId, Func<string> enqueue);
+
+    /// <summary>
+    ///     <see cref="EnqueueOnce" /> for the start of a system administrator: the job of the tenant, new or already there,
+    ///     also gets the permission to build while the build window is closed or switched off. The permission belongs to
+    ///     that job id: every further try of the job keeps it (deferral, yield to a CK import, retry, restart), a later job
+    ///     of the tenant does not have it.
+    /// </summary>
+    (string JobId, bool Created) EnqueueOnceWithStartRequest(string tenantId, Func<string> enqueue);
+
+    /// <summary>
+    ///     A job that wants to end because the build window is closed asks here first. False when it has the permission of
+    ///     <see cref="EnqueueOnceWithStartRequest" />: it goes on building. True when it ends: from now on it no longer
+    ///     counts as the job of the tenant, so a start that arrives while it ends creates a new job instead of attaching to
+    ///     this one. Serialized with <see cref="EnqueueOnceWithStartRequest" />, so no start is lost in between.
+    /// </summary>
+    bool TryEndAtClosedWindow(string tenantId, string? jobId);
+
+    /// <summary>Takes the permission of <see cref="EnqueueOnceWithStartRequest" /> from a job that ended.</summary>
+    void ClearStartRequest(string jobId);
+
+    /// <summary>The job of the tenant that is pending or running, null when there is none.</summary>
+    IndexUpgradeActiveJob? GetActiveJob(string tenantId);
 
     /// <summary>The id of the job last enqueued for the tenant, null when there was none.</summary>
     string? GetJobId(string tenantId);

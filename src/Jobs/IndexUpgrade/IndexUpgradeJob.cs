@@ -14,7 +14,8 @@ namespace Meshmakers.Octo.Backend.Jobs.IndexUpgrade;
 /// </summary>
 /// <remarks>
 ///     Order of the checks, each before anything is built: switched off (<c>MaxConcurrent</c> 0), build window (Window
-///     schedule), a global slot
+///     schedule; a job a system administrator started does not need it, <see cref="IIndexUpgradeCoordination.EnqueueOnceWithStartRequest" />),
+///     a global slot
 ///     (<see cref="IndexUpgradeOptions.MaxConcurrent" /> across all replicas), no CK import of the tenant asking to go
 ///     first, the tenant lease, the tenant context, the legacy indexes by their keys (none: done), their category by the
 ///     tenant's CK metadata (none of an Available model's collection root: done, with a warning, AB#9322). Then the engine
@@ -75,12 +76,18 @@ public class IndexUpgradeJob(
             windowClosesAt = settings.Window.Enabled ? coordination.GetWindowClosesAt() : null;
             if (windowClosesAt == null || Now() >= windowClosesAt)
             {
-                // Nothing was inspected: the number of legacy indexes is unknown, not zero.
-                await EndAsync(record, clock, IndexUpgradeRunStatus.Deferred,
-                    settings.Window.Enabled
-                        ? "The build window is closed; the tenant is picked up by the next window."
-                        : "The build window is switched off (IndexUpgrade:Window:Enabled = false).", null);
-                return;
+                if (coordination.TryEndAtClosedWindow(tenantId, record.JobId))
+                {
+                    // Nothing was inspected: the number of legacy indexes is unknown, not zero.
+                    await EndAsync(record, clock, IndexUpgradeRunStatus.Deferred,
+                        settings.Window.Enabled
+                            ? "The build window is closed; the tenant is picked up by the next window."
+                            : "The build window is switched off (IndexUpgrade:Window:Enabled = false).", null);
+                    return;
+                }
+
+                // A system administrator started this job: it builds without a window, until it is done.
+                windowClosesAt = null;
             }
         }
 
@@ -112,6 +119,7 @@ public class IndexUpgradeJob(
         {
             logger.LogInformation("Index upgrade of tenant '{TenantId}' skipped: the tenant does not exist (any more)",
                 tenantId);
+            ClearStartRequest(record);
             return;
         }
 
@@ -146,9 +154,14 @@ public class IndexUpgradeJob(
         // asynchronously, after the engine may have started a collection.
         if (windowClosesAt != null && Now() >= windowClosesAt)
         {
-            await EndAsync(record, clock, IndexUpgradeRunStatus.Deferred,
-                "The build window closed; the rest follows in the next window.", before.Count);
-            return;
+            if (coordination.TryEndAtClosedWindow(tenantId, record.JobId))
+            {
+                await EndAsync(record, clock, IndexUpgradeRunStatus.Deferred,
+                    "The build window closed; the rest follows in the next window.", before.Count);
+                return;
+            }
+
+            windowClosesAt = null;
         }
 
         // The progress log follows what the engine works on; leftovers it never touches would stay "pending".
@@ -222,6 +235,14 @@ public class IndexUpgradeJob(
 
             if (windowClosed && leftCount != 0)
             {
+                if (!coordination.TryEndAtClosedWindow(tenantId, record.JobId))
+                {
+                    // Started by a system administrator while the window was open: the same job goes on without it.
+                    await DeferAsync(record, clock, leftCount,
+                        "The build window closed; the run goes on because a system administrator started it",
+                        AfterYieldDelay);
+                }
+
                 await EndAsync(record, clock, IndexUpgradeRunStatus.Deferred,
                     "The build window closed; the rest follows in the next window.", leftCount);
                 return;
@@ -425,6 +446,11 @@ public class IndexUpgradeJob(
         record.DurationMs = (long)clock.Elapsed.TotalMilliseconds;
         record.LegacyIndexesAfter = legacyLeft;
         await SaveAsync(record);
+        if (jobEnds && status != IndexUpgradeRunStatus.Failed)
+        {
+            // A failed run is retried by Hangfire under the same job id and keeps the permission.
+            ClearStartRequest(record);
+        }
 
         if (indexNames != null)
         {
@@ -494,6 +520,26 @@ public class IndexUpgradeJob(
         {
             // Status only: a lost record must not fail or stop the upgrade.
             logger.LogWarning(e, "Could not write the index upgrade record of tenant '{TenantId}'", record.TenantId);
+        }
+    }
+
+    /// <summary>The permission of a system administrator's start ends with the job. Never fails the run.</summary>
+    private void ClearStartRequest(IndexUpgradeRunRecord record)
+    {
+        if (string.IsNullOrEmpty(record.JobId))
+        {
+            return;
+        }
+
+        try
+        {
+            coordination.ClearStartRequest(record.JobId);
+        }
+        catch (Exception e)
+        {
+            // Harmless: the job ended, and no other job reads its parameter.
+            logger.LogDebug(e, "Could not clear the start request of the index upgrade of tenant '{TenantId}'",
+                record.TenantId);
         }
     }
 

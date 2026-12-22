@@ -376,6 +376,10 @@ public class IndexUpgradeSchedulingTests
         public Task<IReadOnlyList<(string Name, IReadOnlyList<string> Keys)>> ListIndexesAsync(string database,
             string collectionName, CancellationToken cancellationToken = default) =>
             inner.ListIndexesAsync(database, collectionName, cancellationToken);
+
+        public Task<IReadOnlyList<CollectionPagingIndexes>> GetPagingIndexesAsync(string database,
+            CancellationToken cancellationToken = default) =>
+            inner.GetPagingIndexesAsync(database, cancellationToken);
     }
 
     private static ISystemContext SystemWithTenants(params (string TenantId, string DatabaseName)[] tenants)

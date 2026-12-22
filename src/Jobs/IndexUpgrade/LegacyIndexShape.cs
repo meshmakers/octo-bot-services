@@ -60,6 +60,25 @@ public static class LegacyIndexShape
     }
 
     /// <summary>
+    ///     True when <paramref name="index" /> (a document of <c>listIndexes</c>) is a CK Ascending index in the upgraded
+    ///     shape: not unique, not a text index, first key <c>ckTypeId</c>, at least one attribute key, and <c>_id</c> right
+    ///     before <c>rtState</c>. The System Entity index <c>{ckTypeId, _id, rtState}</c> has no attribute key and does not
+    ///     count.
+    /// </summary>
+    public static bool IsUpgraded(BsonDocument index)
+    {
+        ArgumentNullException.ThrowIfNull(index);
+        if (index.TryGetValue("unique", out var unique) && unique.ToBoolean())
+        {
+            return false;
+        }
+
+        var keys = KeysOf(index).ToList();
+        var rtState = keys.IndexOf(RtStateKey);
+        return rtState >= 3 && keys[0] == CkTypeIdKey && keys[rtState - 1] == IdKey && !keys.Contains(TextKey);
+    }
+
+    /// <summary>
     ///     The keys the engine builds for a legacy index: <c>_id</c> inserted right before the first <c>rtState</c>
     ///     (engine <c>TiebreakIndexShape.WithIdTiebreak</c>).
     /// </summary>

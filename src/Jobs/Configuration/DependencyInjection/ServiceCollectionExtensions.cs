@@ -129,6 +129,7 @@ public static class ServiceCollectionExtensions
         services.AddTransient<ICkImportIndexUpgradeGate, CkImportIndexUpgradeGate>();
         services.AddTransient<IIndexUpgradeJob, IndexUpgradeJob>();
         services.AddTransient<IIndexUpgradeSweepJob, IndexUpgradeSweepJob>();
+        services.AddTransient<IIndexUpgradeStateReader, IndexUpgradeStateReader>();
         // After-deploy sweep or build window, registered in the background (never delays the start).
         services.AddHostedService<IndexUpgradeStartupService>();
         return services;

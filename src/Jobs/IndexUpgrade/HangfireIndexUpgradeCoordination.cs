@@ -26,6 +26,13 @@ public class HangfireIndexUpgradeCoordination : IIndexUpgradeCoordination
     internal const string JobHashPrefix = "octo:index-upgrade:job:";
     internal const string YieldHashPrefix = "octo:index-upgrade:yield:"; // a set: one item per waiting CK import
     internal const string WindowHash = "octo:index-upgrade:window";
+
+    /// <summary>
+    ///     Hangfire job parameter of a job a system administrator started: it may build outside the build window. A job
+    ///     parameter lives with the job id, so it survives every reschedule and requeue of the job and never reaches
+    ///     another job.
+    /// </summary>
+    internal const string StartRequestedParameter = "OctoIndexUpgradeStartRequested";
     internal static readonly TimeSpan EnqueueLockTimeout = TimeSpan.FromSeconds(30);
 
     /// <summary>
@@ -76,24 +83,99 @@ public class HangfireIndexUpgradeCoordination : IIndexUpgradeCoordination
         Acquire(TenantResourcePrefix + Key(tenantId), timeout < SlotAttemptTimeout ? SlotAttemptTimeout : timeout);
 
     /// <inheritdoc />
-    public (string JobId, bool Created) EnqueueOnce(string tenantId, Func<string> enqueue)
+    public (string JobId, bool Created) EnqueueOnce(string tenantId, Func<string> enqueue) =>
+        EnqueueOnce(tenantId, enqueue, false);
+
+    /// <inheritdoc />
+    public (string JobId, bool Created) EnqueueOnceWithStartRequest(string tenantId, Func<string> enqueue) =>
+        EnqueueOnce(tenantId, enqueue, true);
+
+    private (string JobId, bool Created) EnqueueOnce(string tenantId, Func<string> enqueue, bool startRequested)
     {
         var key = Key(tenantId);
-        using var held = Acquire(EnqueueResourcePrefix + key, EnqueueLockTimeout) ??
-                         throw new TimeoutException(
-                             $"Could not take the enqueue lock of the index upgrade of tenant '{tenantId}'.");
+        using var held = AcquireEnqueueLock(tenantId, key);
         using var connection = _storage().GetConnection();
-        var existing = GetHashValue(connection, JobHashPrefix + key, "jobId");
-        if (!string.IsNullOrEmpty(existing) &&
-            connection.GetStateData(existing)?.Name is { } state && ActiveStates.Contains(state))
+        if (FindActiveJob(connection, key) is { } existing)
         {
-            return (existing, false);
+            if (startRequested)
+            {
+                connection.SetJobParameter(existing.JobId, StartRequestedParameter, True);
+            }
+
+            return (existing.JobId, false);
         }
 
         var jobId = enqueue();
+        if (startRequested)
+        {
+            // A worker may run the new job already. When it meets a closed window it asks TryEndAtClosedWindow, which
+            // waits for the lock held here, so it sees the parameter.
+            connection.SetJobParameter(jobId, StartRequestedParameter, True);
+        }
+
         SetHash(connection, JobHashPrefix + key, "jobId", jobId);
         return (jobId, true);
     }
+
+    /// <inheritdoc />
+    public bool TryEndAtClosedWindow(string tenantId, string? jobId)
+    {
+        if (string.IsNullOrEmpty(jobId))
+        {
+            return true;
+        }
+
+        var key = Key(tenantId);
+        using var held = AcquireEnqueueLock(tenantId, key);
+        using var connection = _storage().GetConnection();
+        if (IsStartRequested(connection, jobId))
+        {
+            return false;
+        }
+
+        if (GetHashValue(connection, JobHashPrefix + key, "jobId") == jobId)
+        {
+            SetHash(connection, JobHashPrefix + key, "jobId", "");
+        }
+
+        return true;
+    }
+
+    /// <inheritdoc />
+    public void ClearStartRequest(string jobId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(jobId);
+        using var connection = _storage().GetConnection();
+        if (IsStartRequested(connection, jobId))
+        {
+            connection.SetJobParameter(jobId, StartRequestedParameter, "false");
+        }
+    }
+
+    /// <inheritdoc />
+    public IndexUpgradeActiveJob? GetActiveJob(string tenantId)
+    {
+        using var connection = _storage().GetConnection();
+        return FindActiveJob(connection, Key(tenantId));
+    }
+
+    private const string True = "true";
+
+    private static bool IsStartRequested(IStorageConnection connection, string jobId) =>
+        connection.GetJobParameter(jobId, StartRequestedParameter) == True;
+
+    private static IndexUpgradeActiveJob? FindActiveJob(IStorageConnection connection, string key)
+    {
+        var jobId = GetHashValue(connection, JobHashPrefix + key, "jobId");
+        return !string.IsNullOrEmpty(jobId) && connection.GetStateData(jobId)?.Name is { } state &&
+               ActiveStates.Contains(state)
+            ? new IndexUpgradeActiveJob(jobId, state == ProcessingState.StateName)
+            : null;
+    }
+
+    private IDisposable AcquireEnqueueLock(string tenantId, string key) =>
+        Acquire(EnqueueResourcePrefix + key, EnqueueLockTimeout) ??
+        throw new TimeoutException($"Could not take the enqueue lock of the index upgrade of tenant '{tenantId}'.");
 
     /// <inheritdoc />
     public string? GetJobId(string tenantId)
