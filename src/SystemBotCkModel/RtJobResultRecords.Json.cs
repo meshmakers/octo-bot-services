@@ -36,6 +36,22 @@ public partial class RtRestoreFailedArchiveRecord;
 [JsonConverter(typeof(RtRecordWireJsonConverter<RtRestoreNotCheckedRollupRecord>))]
 public partial class RtRestoreNotCheckedRollupRecord;
 
+/// <summary>Wire form of the result record of <c>TenantRepository.GetIndexUpgradeState-1</c>.</summary>
+[JsonConverter(typeof(RtRecordWireJsonConverter<RtIndexUpgradeStateResultRecord>))]
+public partial class RtIndexUpgradeStateResultRecord;
+
+/// <summary>Wire form of a collection in the result of <c>TenantRepository.GetIndexUpgradeState-1</c>.</summary>
+[JsonConverter(typeof(RtRecordWireJsonConverter<RtIndexUpgradeCollectionRecord>))]
+public partial class RtIndexUpgradeCollectionRecord;
+
+/// <summary>Wire form of the last run in the result of <c>TenantRepository.GetIndexUpgradeState-1</c>.</summary>
+[JsonConverter(typeof(RtRecordWireJsonConverter<RtIndexUpgradeLastRunRecord>))]
+public partial class RtIndexUpgradeLastRunRecord;
+
+/// <summary>Wire form of the result record of <c>TenantRepository.StartIndexUpgrade-1</c>.</summary>
+[JsonConverter(typeof(RtRecordWireJsonConverter<RtIndexUpgradeStartResultRecord>))]
+public partial class RtIndexUpgradeStartResultRecord;
+
 /// <summary>
 ///     System.Text.Json converter that writes a generated CK record as the bare object of its members, camel-case, in
 ///     declaration order (<c>{"jobId":…,"rowCount":…}</c>), and reads that form back, instead of the generic shape of

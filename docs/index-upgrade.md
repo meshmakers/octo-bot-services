@@ -1,5 +1,5 @@
 ---
-description: Operator view of the paging index upgrade: what the job does, configuration per environment, rollout and the leftover categories.
+description: "Operator view of the paging index upgrade: what the job does, configuration per environment, rollout and the leftover categories."
 background: true
 ---
 
@@ -18,7 +18,8 @@ they had before the `_id` tiebreak.
 
 1. **Switched off or outside the window**: with `MaxConcurrent` 0, or (Window schedule) a window that is not enabled or not
    open, the run records `Deferred` (number of legacy indexes unknown) without a build and ends `Succeeded` in Hangfire;
-   the next sweep enqueues a new job.
+   the next sweep enqueues a new job. A job that a system administrator started builds without a window (see "Start by an
+   administrator"); `MaxConcurrent` 0 stops it too.
 2. **Global slot**: at most `IndexUpgrade:MaxConcurrent` tenants (default 1) are rebuilt at the same time across all
    replicas. A run that finds every slot held ends `Scheduled` again after `RetryDelay` (logged at Debug). It neither
    resolves the tenant nor reads an index list while it waits.
@@ -85,6 +86,7 @@ never `Succeeded`.
 | `after-deploy` | `IndexUpgradeStartupService` (background service) schedules `IIndexUpgradeSweepJob` | Immediate schedule: `StartDelay` (default 5 min) after a service start; replicas that start together share one sweep (deduplicated like a tenant job) |
 | `window` | recurring job `index-upgrade-window` at `Window:Cron` | Window schedule with `Window:Enabled = true`; opens the window from the occurrence of the recurring job (the creation time of the sweep job) for `Window:MaxDuration` and sweeps. A retry of the sweep keeps that end, a retry after it opens nothing; triggering the recurring job by hand opens a window from now |
 | `tenant-created` | `TenantManagementConsumer` on `PosCreateTenant` | a tenant was created or attached; a restore and a copy attach as well. The job is scheduled `StartDelay` later, so that the services set the tenant up (embedded CK imports) before the rebuild takes `index_update_lock`. Window schedule: only while a window is open, otherwise the next window picks the tenant up |
+| `manual` | `IIndexUpgradeScheduler.Start` | an administrator starts one tenant (next section) |
 
 The sweep reads the index list of every tenant (system tenant and every registry row) and enqueues a job only for a tenant
 that still has a *managed* legacy index; tenants with only *model not Available* or *orphaned* leftovers are
@@ -98,6 +100,79 @@ The start of the service never waits for the upgrade: the registration runs in a
 growing pause while the job storage refuses it), it only writes to the job storage, no tenant is read and nothing is built
 while the service starts, and tenant context loads and requests never run the build. A configuration that builds nothing
 (Window with the window off, or `MaxConcurrent` 0) registers nothing.
+
+### Start by an administrator
+
+`IIndexUpgradeScheduler.Start(tenantId, callerIsSystemAdministrator)` enqueues the job of one tenant and returns its id and
+whether it is new. A tenant with a pending or running job keeps that job. The caller of `Start` decides from the validated
+token whether the caller is a system administrator: a user of the system tenant with `TenantManagement`, never a service
+token and never a delegated or impersonated token.
+
+| Configuration | System administrator | Any other administrator |
+| --- | --- | --- |
+| `Immediate`, or an open window | starts | starts |
+| window closed or not enabled | starts, the job builds without a window | refused, no job |
+| `MaxConcurrent` 0 | refused, no job | refused, no job |
+
+- **The permission to build without a window belongs to one job.** It is the Hangfire job parameter
+  `OctoIndexUpgradeStartRequested`, set under the enqueue lock of the tenant, also on a job that another trigger created.
+  It survives a deferral, a yield to a CK import, a retry and a restart, because the job id stays the same. It is cleared
+  when the job ends, so a later job of the tenant does not inherit it. A job that ended `Failed` keeps it: requeued by hand
+  in the Hangfire dashboard, the same job builds without a window again.
+- **A job that meets the closed window** ends `Deferred` only after it looked for the permission under the same lock
+  (`TryEndAtClosedWindow`). A start that arrives at that moment is therefore not lost.
+- The global limit and the priority of CK imports hold for such a job as for every other one.
+
+### State and start for an operator: two CK methods
+
+`System.Bot/TenantRepository.GetIndexUpgradeState-1` and `StartIndexUpgrade-1` (System.Bot 3.11.0, static, synchronous) are the
+operator's way to the upgrade. octo-cli calls them with `GetIndexUpgradeState` and `StartIndexUpgrade`.
+
+- **State**: per collection the number of legacy and upgraded paging indexes, decided by the index keys, and why legacy
+  indexes are left (`Managed`, `ModelNotAvailable` with the model, `Orphaned`, `Unknown` when the CK metadata cannot be
+  read); the last run (empty when there was none); the pending or running job. It reads only: the database name comes from
+  the system registry, the tenant is not resolved, because that can import CK models into it. A tenant without any paging
+  index counts as upgraded with 0 of 0 collections: its database is empty or missing, for example after a failed restore.
+- **Start**: enqueues the job and returns its id and `isNew`. `INDEX_UPGRADE_SWITCHED_OFF` = `MaxConcurrent` is 0.
+  `INDEX_UPGRADE_WINDOW_CLOSED` = only a system administrator can start now; the parameter `reason` is `window-closed` or
+  `window-switched-off`.
+
+**Who may call them.** Both need the role `TenantManagement`. The caller always calls in the own tenant, with the token of that
+tenant, and names another tenant as `targetTenantId`:
+
+| Caller | Allowed targets |
+| --- | --- |
+| user | the own tenant and its direct children, no deeper level |
+| user of the system tenant (system administrator) | every tenant |
+| client credentials (service token) | the tenant of the call only |
+| delegated or impersonated token (`act`, or `amr` `delegation` / `impersonation`) | the tenant of the call only; also in the system tenant never the rank of a system administrator |
+
+A delegated token carries the `sub` of a user, but a service account acts with it, for example a pipeline on behalf of the
+user. It counts as that client, as in the RT import. In its own tenant it is an ordinary tenant administrator.
+The check judges the token that is presented.
+
+Every other target gets the same `METHOD_FORBIDDEN` with the reason `not-authorized`, whether it is a sibling, a grandchild, the
+parent or a tenant that does not exist. A tenant hierarchy that cannot be read refuses too. The check
+(`src/BotServices/Methods/IndexUpgradeTargetGuard.cs`) runs before the target is read, and the handler acts only on the
+tenant it returns. The parent-child answer is cached per replica for `TenantHierarchyCacheDuration` (default 60 s): after a
+tenant was moved or detached, its former parent can still reach it for that time.
+
+A call that names another tenant is logged as `IndexUpgrade cross-tenant call:` (event id 970904) with the decision, the
+method, the client and the tenant of the caller and the target; never the user or the token. A refusal and a granted start
+are warnings, so they reach Dash0; a granted read stays at Information. The method audit event is written in the tenant of
+the caller and does not name the target, so this line is the record of who was let through to another tenant. `granted` is
+the permission, not a start: the start can still be refused, for example with `INDEX_UPGRADE_WINDOW_CLOSED`; the last run of
+the target tells whether it was built. A caller without the role is refused before the service reads the parameter: that call
+is only in the audit event, without the target.
+
+**Do not copy this check into other methods.** The usual place is the declaration,
+`authorization.allowParentTenantAdministration`: visible in the model, a flagged change, judged by the method runtime. These
+two methods do not declare it because the key raises `minEngineVersion` of System.Bot to 3.5.108. An engine older than that
+cannot load a tenant that holds such a model at all, and adapters with older engines still run. Without that reason, use the key.
+
+**Rollout order**: this service first (it installs System.Bot 3.11.0 in the tenants), then octo-cli. Only the tenant of the
+caller needs 3.11.0, because the method is called there: a system administrator reaches every tenant as soon as the system
+tenant has the model.
 
 ### One job per tenant across replicas
 
@@ -127,8 +202,9 @@ two tenants may build at once. Each tenant stays protected by its own `index_upd
 
 ### CK imports go first (AC "no clash with CK import")
 
-The engine holds the tenant's `index_update_lock` for a whole upgrade run; a CK import waits for that lock only 90 s
-(`RepositoryDistributedLockService`) and then fails. So:
+The engine holds the tenant's `index_update_lock` while it rebuilds one collection and releases it between collections. The
+rebuild of a large collection can still take longer than the 90 s a CK import waits for that lock
+(`RepositoryDistributedLockService`) before it fails. So:
 
 - **CK import jobs of this service** (`ImportModelJob.ImportCkAsync` / `ImportCkBatchAsync`) enter `ICkImportIndexUpgradeGate`
   first: each import sets its own yield request for the tenant (renewed with every attempt, valid 60 s) and waits for the
@@ -137,8 +213,14 @@ The engine holds the tenant's `index_update_lock` for a whole upgrade run; a CK 
   (30 s); the import runs; then the upgrade continues with the collections left. After `ImportWaitTimeout` (default 30 min)
   the import runs anyway and may meet the 90 s lock wait of the engine (then its retries). The wait holds a worker of the
   default queue and, like every CK import job, does not see a shutdown. CK imports of one tenant through this service now
-  run one after the other (a batch holds the tenant once for all its models). While the upgrade builds nothing, or its
-  configuration cannot be read, the gate does nothing.
+  run one after the other (a batch holds the tenant once for all its models).
+- **While the window is not enabled** the gate works too, because a system administrator can start a job then. (An enabled
+  window, open or closed, has no special case: imports take the tenant lease as described above.) If
+  the tenant has no pending or running job, the import does not wait and takes no tenant lease, so imports of one tenant
+  still run side by side. It only keeps its yield request until it ends, and a job started meanwhile waits for that. If the
+  tenant has a job, the import goes first as described above.
+- **The gate does nothing** with `MaxConcurrent` 0 or when the configuration cannot be read. If the job storage cannot be
+  reached, the import runs without coordination.
 - **The upgrade waits for a CK import**: while the tenant lease is held or a yield request is set, the upgrade does not
   start. When `index_update_lock` is held by someone else (an embedded import or `UpdateIndexesAsync` of another service), the
   engine's `TimeoutException` after 90 s makes the run `Scheduled` again after `RetryDelay`.
@@ -147,8 +229,8 @@ The engine holds the tenant's `index_update_lock` for a whole upgrade run; a CK 
   an attach) do not go through this gate. Meeting a running rebuild they time out after 90 s, and the service retries the
   tenant setup (`TenantSetupRetryTracker`, 30 s doubling to 5 min) until the rebuild of the current collection
   ended; the `TenantSetup` health check turns `Degraded` after 10 minutes. `StartDelay` (5 min) lets those imports finish
-  before the after-deploy sweep starts and before the job of a created or attached tenant runs. The engine fix (release
-  `index_update_lock` between collections) is tracked separately.
+  before the after-deploy sweep starts and before the job of a created or attached tenant runs. A job an administrator
+  starts has no such delay.
 
 ### Restart during a job
 
@@ -170,7 +252,7 @@ One document per tenant in the **system database**, collection `IndexUpgradeRuns
 `Incomplete`, `Failed`, stored as text), start, end, duration, legacy indexes before and after (empty = not read, e.g. a
 run that ended at the window or a lease),
 collections upgraded (only collections whose replacement index was seen), error. Status only: nothing reads it to decide
-whether to build. The status endpoint reads it. A tenant that never needed a job has no record.
+whether to build. The method `GetIndexUpgradeState-1` reads it. A tenant that never needed a job has no record.
 
 Fields added with the leftover categories (absent in records of older versions; null when the run ended before it looked or could not
 classify):
@@ -310,6 +392,33 @@ What follows for production:
   opens, check that every MongoDB replica has that much memory free above its normal working set, and a few hundred MB
   of free disk on the data volume (more for larger collections).
 
+## Look at the state, start one tenant
+
+1. **Read the state first**, also on a production cluster; it changes nothing. With an octo-cli context of the system tenant
+   of that cluster: `octo-cli -c GetIndexUpgradeState -all` for all tenants (`-j` for JSON), `-tid <tenant>` for one. A tenant that
+   cannot be read is listed with its reason.
+2. **Start one tenant**: `octo-cli -c StartIndexUpgrade -tid <tenant>`. As a system administrator this builds at once, also while the
+   window is closed. **On a production cluster it needs the same go for that cluster as opening the window** (next section,
+   step 3): the command does not replace it, and every tenant of the cluster gets slower while a large collection is rebuilt.
+   **No manual start on a shared staging or production cluster before the chart can stop it** ("Emergency stop of a manually
+   started job" below).
+3. **Follow it** with the state command: `Pending` or `Running`, then the last run with its status.
+
+**After a restore**: a restored tenant has the indexes of its backup, so an old backup brings legacy indexes back. The attach
+enqueues a job only with `Immediate` or while a window is open. Read the state of the tenant and look at the collections: the
+last run shown can be older than the restore. If collections are not upgraded and no job is pending or running, the next
+window picks the tenant up; while the window is not enabled there is none, so a system administrator starts the tenant (on a
+shared staging or production cluster only once the emergency stop below is deployed).
+
+### Emergency stop of a manually started job
+
+Switching the window off stops the jobs of the schedule, not a job that a system administrator started. Only `MaxConcurrent` 0
+(`OCTO_INDEXUPGRADE__MAXCONCURRENT=0`) stops that one. On a cluster this needs the chart value
+`services.bot.indexUpgrade.maxConcurrent`, which comes with a separate change of octo-helm-core: the octo-mesh chart without
+it renders only `schedule` and `window.*` and refuses every other key. **Until a chart version with that value is deployed on
+the cluster, there is no emergency stop through the chart for a manually started job**, therefore no manual start on
+a shared staging or production cluster before.
+
 ## Production rollout procedure
 
 1. **Measure on staging** (a copy of production): with `Schedule=Immediate`, after the deploy read the run records
@@ -343,12 +452,17 @@ What follows for production:
    which also stops an Immediate schedule) - and roll the bot service out: the recurring job `index-upgrade-window` is
    removed at the start, pending jobs end without a build. Deleting pending jobs in the dashboard alone does not stop the
    upgrade: the next sweep enqueues them again. A rebuild in progress finishes its current collection; the rollout stops it
-   before the next one.
-7. **Stop during a window** (other tenants are hit harder than expected): switch off as in step 6. Plan for the
+   before the next one. **A job that a system administrator started goes on while the window is off**: only
+   `OCTO_INDEXUPGRADE__MAXCONCURRENT=0` stops it too, on a cluster only with a chart that has
+   `services.bot.indexUpgrade.maxConcurrent` ("Emergency stop of a manually started job" above).
+7. **Stop at once** (other tenants are hit harder than expected): switch off as in step 6, with
+   `OCTO_INDEXUPGRADE__MAXCONCURRENT=0` when a system administrator may have started a tenant (same chart
+   condition as in step 6). Plan for the
    index builds of the collection in progress to finish first (up to about 14 minutes for a collection like the largest
    staging one). The graceful restart of bot-services records the run `Interrupted` ("Restart during a job" above); the
-   requeued job defers while the window is off, and a later window completes the tenant without dropping an index before
-   its replacement exists. When the cluster is quiet again, switch the window back on (step 4) at a quieter
+   requeued job ends `Deferred` without a build, and a later window completes the tenant without dropping an index before
+   its replacement exists. When the cluster is quiet again, set `MaxConcurrent` back and switch the window on (step 4) at a
+   quieter
    `Window:Cron`.
 
 ## Tests

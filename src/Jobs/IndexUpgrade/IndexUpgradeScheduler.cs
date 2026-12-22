@@ -7,6 +7,28 @@ using Microsoft.Extensions.Options;
 
 namespace Meshmakers.Octo.Backend.Jobs.IndexUpgrade;
 
+/// <summary>How a start by an administrator ended (<see cref="IIndexUpgradeScheduler.Start" />).</summary>
+public enum IndexUpgradeStartOutcome
+{
+    /// <summary>The tenant has a pending or running job, new or already there.</summary>
+    Started,
+
+    /// <summary><c>MaxConcurrent</c> is 0: nobody can start.</summary>
+    SwitchedOff,
+
+    /// <summary>The window is enabled but not open, and the caller is no system administrator.</summary>
+    WindowClosed,
+
+    /// <summary>The window is not enabled, and the caller is no system administrator.</summary>
+    WindowSwitchedOff
+}
+
+/// <summary>Result of <see cref="IIndexUpgradeScheduler.Start" />.</summary>
+/// <param name="Outcome">Whether the tenant has a job now, or why not</param>
+/// <param name="JobId">The job, null when refused</param>
+/// <param name="Created">True when this start created the job</param>
+public sealed record IndexUpgradeStart(IndexUpgradeStartOutcome Outcome, string? JobId = null, bool Created = false);
+
 /// <summary>Enqueues the index upgrade jobs (AB#9118).</summary>
 public interface IIndexUpgradeScheduler
 {
@@ -24,6 +46,18 @@ public interface IIndexUpgradeScheduler
     ///     Never throws.
     /// </summary>
     void OnTenantCreatedOrAttached(string tenantId);
+
+    /// <summary>
+    ///     An administrator starts the upgrade of one tenant. While the schedule builds now (Immediate, or an open window)
+    ///     every administrator can; otherwise only a system administrator, whose job then builds without a window. A tenant
+    ///     with a pending or running job keeps it. The global limit holds; with <c>MaxConcurrent</c> 0 every start is
+    ///     refused.
+    /// </summary>
+    /// <param name="tenantId">The tenant</param>
+    /// <param name="callerIsSystemAdministrator">
+    ///     Whether the caller is a system administrator, decided by the caller of this method from a validated token
+    /// </param>
+    IndexUpgradeStart Start(string tenantId, bool callerIsSystemAdministrator);
 }
 
 /// <inheritdoc />
@@ -40,12 +74,20 @@ public class IndexUpgradeScheduler(
     public (string JobId, bool Created) Enqueue(string tenantId, string trigger, TimeSpan? delay = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(tenantId);
-        var result = coordination.EnqueueOnce(tenantId,
-            () => delay > TimeSpan.Zero
-                ? backgroundJobClient.Schedule<IIndexUpgradeJob>(
-                    job => job.UpgradeTenantAsync(tenantId, trigger, JobCancellationToken.Null, null), delay.Value)
-                : backgroundJobClient.Enqueue<IIndexUpgradeJob>(job =>
-                    job.UpgradeTenantAsync(tenantId, trigger, JobCancellationToken.Null, null)));
+        var result = coordination.EnqueueOnce(tenantId, () => CreateJob(tenantId, trigger, delay));
+        LogEnqueued(tenantId, trigger, result);
+        return result;
+    }
+
+    private string CreateJob(string tenantId, string trigger, TimeSpan? delay) =>
+        delay > TimeSpan.Zero
+            ? backgroundJobClient.Schedule<IIndexUpgradeJob>(
+                job => job.UpgradeTenantAsync(tenantId, trigger, JobCancellationToken.Null, null), delay.Value)
+            : backgroundJobClient.Enqueue<IIndexUpgradeJob>(job =>
+                job.UpgradeTenantAsync(tenantId, trigger, JobCancellationToken.Null, null));
+
+    private void LogEnqueued(string tenantId, string trigger, (string JobId, bool Created) result)
+    {
         if (result.Created)
         {
             logger.LogInformation("Index upgrade of tenant '{TenantId}' enqueued as job {JobId} ({Trigger})", tenantId,
@@ -56,9 +98,41 @@ public class IndexUpgradeScheduler(
             logger.LogDebug("Index upgrade of tenant '{TenantId}' already has job {JobId}; nothing enqueued ({Trigger})",
                 tenantId, result.JobId, trigger);
         }
-
-        return result;
     }
+
+    /// <inheritdoc />
+    public IndexUpgradeStart Start(string tenantId, bool callerIsSystemAdministrator)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(tenantId);
+        var settings = options.Value;
+        if (settings.MaxConcurrent <= 0)
+        {
+            return new IndexUpgradeStart(IndexUpgradeStartOutcome.SwitchedOff);
+        }
+
+        if (!callerIsSystemAdministrator && settings.Schedule != IndexUpgradeSchedule.Immediate)
+        {
+            if (!settings.Window.Enabled)
+            {
+                return new IndexUpgradeStart(IndexUpgradeStartOutcome.WindowSwitchedOff);
+            }
+
+            if (!IsWindowOpen())
+            {
+                return new IndexUpgradeStart(IndexUpgradeStartOutcome.WindowClosed);
+            }
+        }
+
+        const string trigger = IndexUpgradeConstants.TriggerManual;
+        var result = callerIsSystemAdministrator
+            ? coordination.EnqueueOnceWithStartRequest(tenantId, () => CreateJob(tenantId, trigger, null))
+            : coordination.EnqueueOnce(tenantId, () => CreateJob(tenantId, trigger, null));
+        LogEnqueued(tenantId, trigger, result);
+        return new IndexUpgradeStart(IndexUpgradeStartOutcome.Started, result.JobId, result.Created);
+    }
+
+    private bool IsWindowOpen() =>
+        coordination.GetWindowClosesAt() is { } closesAt && closesAt > _time.GetUtcNow().UtcDateTime;
 
     /// <inheritdoc />
     public void OnTenantCreatedOrAttached(string tenantId)
@@ -73,8 +147,7 @@ public class IndexUpgradeScheduler(
                 return;
             }
 
-            if (settings.Schedule != IndexUpgradeSchedule.Immediate &&
-                !(coordination.GetWindowClosesAt() is { } closesAt && closesAt > _time.GetUtcNow().UtcDateTime))
+            if (settings.Schedule != IndexUpgradeSchedule.Immediate && !IsWindowOpen())
             {
                 logger.LogInformation(
                     "Tenant '{TenantId}' created or attached: its index upgrade waits for the next build window",

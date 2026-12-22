@@ -4,11 +4,19 @@ using Microsoft.Extensions.Options;
 namespace Meshmakers.Octo.Backend.Jobs.IndexUpgrade;
 
 /// <summary>
-///     Lets a CK import go before the index upgrade of its tenant (AB#9118, AC "no clash with CK import"). The engine
-///     holds the tenant's <c>index_update_lock</c> for a whole upgrade run, and a CK import waits for that lock only
-///     90 s before it fails. So a CK import job of this service first asks a running upgrade to stop before its next
-///     collection and waits for the tenant lease; the upgrade is scheduled again and continues after the import.
+///     Lets a CK import go before the index upgrade of its tenant. The engine holds the tenant's
+///     <c>index_update_lock</c> while it rebuilds one collection and releases it between collections; the rebuild of a
+///     large collection takes much longer than the 90 s a CK import waits for that lock before it fails. So a CK import
+///     job of this service first asks a running upgrade to stop before its next collection and waits for the tenant lease;
+///     the upgrade is scheduled again and continues after the import.
 /// </summary>
+/// <remarks>
+///     The gate works whenever an upgrade can run at all (<see cref="IndexUpgradeOptions.MaxConcurrent" /> above 0), also
+///     while the build window is closed or switched off: a system administrator can start a job then. While the
+///     configuration builds nothing by itself and the tenant has no pending or running job, the import never waits for an
+///     upgrade: it runs at once, several imports side by side, and keeps a yield request until it ends, so that a job
+///     started meanwhile does not begin before.
+/// </remarks>
 public interface ICkImportIndexUpgradeGate
 {
     /// <summary>
@@ -45,10 +53,23 @@ public class CkImportIndexUpgradeGate(
         {
             // Read inside the try: a configuration value the binder cannot convert must not fail the CK import.
             var settings = options.Value;
-            if (!settings.CanBuild)
+            if (settings.MaxConcurrent <= 0)
             {
-                // No upgrade builds (production default until the go): nothing to wait for, no storage writes.
+                // Nobody can start an upgrade: nothing to wait for, no access to the job storage.
                 return NoHold.Instance;
+            }
+
+            if (!settings.CanBuild && coordination.GetActiveJob(tenantId) == null)
+            {
+                // Only a system administrator's start builds here (production default), and the tenant has no job: the
+                // import runs at once and only leaves its yield request, so a job started meanwhile does not begin.
+                // First the request, then the second look: a job that checked for requests before this one was set is
+                // active by now and is waited for below.
+                coordination.RequestYield(tenantId, requestId);
+                if (coordination.GetActiveJob(tenantId) == null)
+                {
+                    return new Announced(this, tenantId, requestId);
+                }
             }
 
             while (true)
@@ -141,6 +162,9 @@ public class CkImportIndexUpgradeGate(
         Task<(IDisposable? Lease, bool Exhausted)>> RunAttempt { get; set; } =
         (attempt, cancellationToken) => Task.Run(attempt, cancellationToken);
 
+    /// <summary>How often an import that runs without the tenant lease renews its yield request.</summary>
+    internal TimeSpan RenewInterval { get; set; } = IIndexUpgradeCoordination.YieldRequestLifetime / 4;
+
     private void GiveUp(string tenantId, string requestId, TimeSpan timeout)
     {
         logger.LogWarning(
@@ -148,6 +172,23 @@ public class CkImportIndexUpgradeGate(
             "and waits for the tenant's index_update_lock in the engine",
             tenantId, timeout);
         Clear(tenantId, requestId);
+    }
+
+    /// <summary>Renews the yield request. A failure never reaches the import; the first one of an import is a warning.</summary>
+    private bool TryRenew(string tenantId, string requestId, bool failedBefore)
+    {
+        try
+        {
+            coordination.RequestYield(tenantId, requestId);
+            return true;
+        }
+        catch (Exception e)
+        {
+            logger.Log(failedBefore ? LogLevel.Debug : LogLevel.Warning, e,
+                "CK import of tenant '{TenantId}': could not renew the request that holds the index upgrade back; the " +
+                "import goes on", tenantId);
+            return false;
+        }
     }
 
     private void Clear(string tenantId, string requestId)
@@ -177,6 +218,59 @@ public class CkImportIndexUpgradeGate(
 
             gate.Clear(tenantId, requestId);
             lease.Dispose();
+        }
+    }
+
+    /// <summary>
+    ///     An import that runs without the tenant lease: its yield request is renewed until it ends. A failed renewal is
+    ///     tried again with the next one and never reaches the import.
+    /// </summary>
+    private sealed class Announced : IDisposable
+    {
+        private readonly Lock _renewal = new();
+        private readonly CkImportIndexUpgradeGate _gate;
+        private readonly string _tenantId;
+        private readonly string _requestId;
+        private readonly ITimer _timer;
+        private bool _disposed;
+        private bool _renewalFailed;
+
+        public Announced(CkImportIndexUpgradeGate gate, string tenantId, string requestId)
+        {
+            _gate = gate;
+            _tenantId = tenantId;
+            _requestId = requestId;
+            _timer = gate._time.CreateTimer(_ => Renew(), null, gate.RenewInterval, gate.RenewInterval);
+        }
+
+        public void Dispose()
+        {
+            _timer.Dispose();
+            lock (_renewal)
+            {
+                // A renewal in progress ended; none writes the request again after it was cleared.
+                if (_disposed)
+                {
+                    return;
+                }
+
+                _disposed = true;
+            }
+
+            _gate.Clear(_tenantId, _requestId);
+        }
+
+        private void Renew()
+        {
+            lock (_renewal)
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                _renewalFailed |= !_gate.TryRenew(_tenantId, _requestId, _renewalFailed);
+            }
         }
     }
 

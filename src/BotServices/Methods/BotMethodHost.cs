@@ -36,8 +36,13 @@ internal static class BotMethodHost
             // AB#10950: CK and RT import, catalog import (the CK ones ask the asset repository's pre-check first)
             .Handle<TenantRepositoryImportCkHandler>(SystemBotCkIds.TenantRepositoryImportCkMethodId)
             .Handle<TenantRepositoryImportFromCatalogHandler>(SystemBotCkIds.TenantRepositoryImportFromCatalogMethodId)
-            .Handle<TenantRepositoryImportRtHandler>(SystemBotCkIds.TenantRepositoryImportRtMethodId));
+            .Handle<TenantRepositoryImportRtHandler>(SystemBotCkIds.TenantRepositoryImportRtMethodId)
+            // Paging index upgrade: state and start (synchronous)
+            .Handle<TenantRepositoryGetIndexUpgradeStateHandler>(
+                SystemBotCkIds.TenantRepositoryGetIndexUpgradeStateMethodId)
+            .Handle<TenantRepositoryStartIndexUpgradeHandler>(SystemBotCkIds.TenantRepositoryStartIndexUpgradeMethodId));
         services.TryAddTransient<MethodUploadCopy>();
+        services.TryAddSingleton<IIndexUpgradeTargetGuard, IndexUpgradeTargetGuard>();
 
         // The bus is internal but not authenticated per message: the host validates the forwarded access token with the
         // authority of this service's HTTP API (issuer, signature, expiry, tenant, scope), then the declared roles.

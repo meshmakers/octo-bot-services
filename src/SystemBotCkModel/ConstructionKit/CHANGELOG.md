@@ -1,5 +1,28 @@
 # Changelog
 
+## 3.11.0 - 2026-12-22
+
+_Required bump level: minor._
+
+### Added
+
+- `TenantRepository` gets two static synchronous methods (`handler: service`, roles `TenantManagement`;
+  AB#9301, Feature AB#10603). The optional parameter `targetTenantId` names the tenant to act on, default the tenant of the
+  call; the handler allows a user of the direct parent tenant or of the system tenant and refuses every other target:
+  - `GetIndexUpgradeState-1`, result record `IndexUpgradeStateResult`: the paging index upgrade per
+    collection, the last run, and the pending or running job of the tenant;
+  - `StartIndexUpgrade-1`, result record `IndexUpgradeStartResult` (`JobId`, `IsNew`), declared errors
+    `INDEX_UPGRADE_WINDOW_CLOSED` and `INDEX_UPGRADE_SWITCHED_OFF`.
+- Records `IndexUpgradeStateResult`, `IndexUpgradeCollection`, `IndexUpgradeLastRun`, `IndexUpgradeStartResult`;
+  attributes `IndexUpgrade.*`.
+
+### Compatibility
+
+- Additions only: no element removed or renamed, `ckLanguage` stays 2, dependency `System-[2.5,3.0)` unchanged.
+- `minEngineVersion` as in 3.10.0 (own minimum 3.5.67, 3.5.71 through `System`). The methods do not declare
+  `allowParentTenantAdministration` on purpose: the key would raise it to 3.5.108, and an older engine cannot load a tenant
+  that holds such a model.
+
 ## 3.10.0 - 2026-12-13
 
 _Required bump level: minor._

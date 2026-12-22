@@ -17,7 +17,9 @@ $schema: https://schemas.meshmakers.cloud/construction-kit-meta.schema.json
 # and ImportRt-1, their result records, the enum RtImportStrategy; Restore-1 gets the optional parameter
 # overrideForeignOwnership and its result the optional members FailedArchives, NotCheckedRollups and Warnings - additions
 # only, a Minor.
-modelId: "System.Bot-3.10.0"
+# 3.11.0: TenantRepository gets the static synchronous methods GetIndexUpgradeState-1 and StartIndexUpgrade-1 and their
+# result records - additions only, a Minor.
+modelId: "System.Bot-3.11.0"
 ckLanguage: 2
 dependencies:
   - System-[2.5,3.0)

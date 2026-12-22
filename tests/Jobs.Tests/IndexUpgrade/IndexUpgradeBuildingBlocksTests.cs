@@ -3,6 +3,7 @@ using Hangfire.Common;
 using Hangfire.States;
 using Hangfire.Storage;
 using Meshmakers.Octo.Backend.Jobs.IndexUpgrade;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using MongoDB.Bson;
@@ -60,6 +61,28 @@ public class IndexUpgradeBuildingBlocksTests
         };
 
         await Assert.That(LegacyIndexShape.IsLegacy(unique)).IsFalse();
+    }
+
+    [Test]
+    [Arguments("ckTypeId,attributes.a,_id,rtState", true)]
+    [Arguments("ckTypeId,attributes.a,attributes.b,_id,rtState", true)]
+    [Arguments("ckTypeId,attributes.a,rtState", false)]
+    [Arguments("ckTypeId,_id,rtState", false)]
+    [Arguments("ckTypeId,_id,attributes.a,rtState", false)]
+    [Arguments("ckTypeId,_fts,_ftsx,_id,rtState", false)]
+    [Arguments("rtState", false)]
+    [Arguments("_id", false)]
+    public async Task UpgradedShape_IsDecidedByTheKeys(string keys, bool upgraded)
+    {
+        var index = new MongoDB.Bson.BsonDocument
+        {
+            { "name", "any" },
+            { "key", new MongoDB.Bson.BsonDocument(keys.Split(',').Select(k => new MongoDB.Bson.BsonElement(k, 1))) }
+        };
+
+        await Assert.That(LegacyIndexShape.IsUpgraded(index)).IsEqualTo(upgraded);
+        index["unique"] = true;
+        await Assert.That(LegacyIndexShape.IsUpgraded(index)).IsFalse();
     }
 
     [Test]
@@ -250,15 +273,151 @@ public class IndexUpgradeBuildingBlocksTests
     [Test]
     public async Task ImportGate_UpgradeSwitchedOff_TouchesNoStorage()
     {
-        // Production default (Window, window off): no upgrade builds, so a CK import neither waits nor writes.
+        // MaxConcurrent 0: nobody can start an upgrade, so a CK import neither waits nor writes.
         var coordination = Substitute.For<IIndexUpgradeCoordination>();
-        var gate = new CkImportIndexUpgradeGate(coordination, Options.Create(new IndexUpgradeOptions()),
-            NullLogger<CkImportIndexUpgradeGate>.Instance);
+        var gate = new CkImportIndexUpgradeGate(coordination,
+            Options.Create(new IndexUpgradeOptions { MaxConcurrent = 0 }), NullLogger<CkImportIndexUpgradeGate>.Instance);
 
         using var held = await gate.EnterAsync("t1", CancellationToken.None);
 
         await Assert.That(coordination.ReceivedCalls()).IsEmpty();
     }
+
+    [Test]
+    public async Task ImportGate_WindowOff_NoJob_ImportsRunAtOnceSideBySide()
+    {
+        // Production default (Window, window off): without a job nothing is waited for, not even another import, and
+        // nobody takes the tenant lease (each attempt on a held lease would cost a wait).
+        var coordination = new InMemoryIndexUpgradeCoordination();
+        var gate = WindowOffGate(coordination);
+
+        var first = gate.EnterAsync("t1", CancellationToken.None);
+        var second = gate.EnterAsync("t1", CancellationToken.None);
+
+        await Assert.That(first.IsCompletedSuccessfully).IsTrue();
+        await Assert.That(second.IsCompletedSuccessfully).IsTrue();
+        await Assert.That(coordination.IsTenantHeld("t1")).IsFalse();
+        (await first).Dispose();
+        // The second import still runs after the first one ended: a job started now must not begin.
+        await Assert.That(coordination.IsYieldRequested("t1")).IsTrue();
+        (await second).Dispose();
+        await Assert.That(coordination.IsYieldRequested("t1")).IsFalse();
+    }
+
+    [Test]
+    public async Task ImportGate_WindowOff_NoJob_RenewsItsRequestUntilTheImportEnds()
+    {
+        var clock = new FixedTimeProvider(DateTimeOffset.UtcNow);
+        var coordination = new InMemoryIndexUpgradeCoordination(clock);
+        var gate = WindowOffGate(coordination);
+        gate.RenewInterval = TimeSpan.FromMilliseconds(20);
+
+        using (await gate.EnterAsync("t1", CancellationToken.None))
+        {
+            clock.Now += IIndexUpgradeCoordination.YieldRequestLifetime * 3;
+            var until = DateTime.UtcNow.AddSeconds(20);
+            while (!coordination.IsYieldRequested("t1") && DateTime.UtcNow < until)
+            {
+                await Task.Delay(10);
+            }
+
+            await Assert.That(coordination.IsYieldRequested("t1")).IsTrue();
+        }
+
+        await Task.Delay(100);
+        await Assert.That(coordination.IsYieldRequested("t1")).IsFalse();
+    }
+
+    [Test]
+    public async Task ImportGate_WindowOff_WithAJob_WaitsForItAsInAWindow()
+    {
+        var coordination = new InMemoryIndexUpgradeCoordination();
+        coordination.EnqueueOnceWithStartRequest("t1", () => "job-1");
+        var upgrade = coordination.TryAcquireTenant("t1", TimeSpan.Zero)!;
+
+        var entering = WindowOffGate(coordination).EnterAsync("t1", CancellationToken.None);
+        await Task.Delay(200);
+        await Assert.That(entering.IsCompleted).IsFalse();
+        await Assert.That(coordination.IsYieldRequested("t1")).IsTrue();
+
+        upgrade.Dispose();
+        using var held = await entering.WaitAsync(TimeSpan.FromSeconds(10));
+        await Assert.That(coordination.IsTenantHeld("t1")).IsTrue();
+    }
+
+    [Test]
+    public async Task ImportGate_WindowOff_JobStartsWhileTheImportAnnouncesItself_WaitsForIt()
+    {
+        // The job became active between the first look and the request; it may have checked for requests before.
+        var coordination = Substitute.For<IIndexUpgradeCoordination>();
+        coordination.GetActiveJob("t1").Returns(null, new IndexUpgradeActiveJob("job-1", true));
+        var lease = Substitute.For<IDisposable>();
+        coordination.TryAcquireTenant("t1", Arg.Any<TimeSpan>()).Returns(null, lease);
+
+        using var held = await WindowOffGate(coordination).EnterAsync("t1", CancellationToken.None);
+
+        coordination.Received(2).TryAcquireTenant("t1", Arg.Any<TimeSpan>());
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ImportGate_WindowOff_RequestCannotBeWritten_TheImportRunsWithAWarning(bool readFailsToo)
+    {
+        var coordination = Substitute.For<IIndexUpgradeCoordination>();
+        if (readFailsToo)
+        {
+            coordination.GetActiveJob("t1").Returns(_ => throw new InvalidOperationException("down"));
+        }
+
+        coordination.When(c => c.RequestYield(Arg.Any<string>(), Arg.Any<string>()))
+            .Do(_ => throw new InvalidOperationException("down"));
+        coordination.When(c => c.ClearYield(Arg.Any<string>(), Arg.Any<string>()))
+            .Do(_ => throw new InvalidOperationException("down"));
+        var logger = new ListLogger<CkImportIndexUpgradeGate>();
+
+        var held = await WindowOffGate(coordination, logger).EnterAsync("t1", CancellationToken.None);
+
+        await Assert.That(() => held.Dispose()).ThrowsNothing();
+        await Assert.That(logger.Entries.Count(e => e.Item1 == LogLevel.Warning)).IsEqualTo(1);
+        await Assert.That(logger.Entries.Any(e => e.Item1 > LogLevel.Warning)).IsFalse();
+    }
+
+    [Test]
+    public async Task ImportGate_WindowOff_RequestCannotBeRenewed_TheImportRunsOn_WithOneWarning()
+    {
+        var requests = 0;
+        var coordination = Substitute.For<IIndexUpgradeCoordination>();
+        coordination.When(c => c.RequestYield(Arg.Any<string>(), Arg.Any<string>())).Do(_ =>
+        {
+            if (Interlocked.Increment(ref requests) > 1)
+            {
+                throw new InvalidOperationException("down");
+            }
+        });
+        var logger = new ListLogger<CkImportIndexUpgradeGate>();
+        var gate = WindowOffGate(coordination, logger);
+        gate.RenewInterval = TimeSpan.FromMilliseconds(20);
+
+        var held = await gate.EnterAsync("t1", CancellationToken.None);
+        var until = DateTime.UtcNow.AddSeconds(20);
+        while (Volatile.Read(ref requests) < 4 && DateTime.UtcNow < until)
+        {
+            await Task.Delay(10);
+        }
+
+        // Three renewals failed: each was tried again, none threw, and only the first is a warning.
+        await Assert.That(Volatile.Read(ref requests)).IsGreaterThanOrEqualTo(4);
+        await Assert.That(() => held.Dispose()).ThrowsNothing();
+        await Assert.That(logger.Entries.Count(e => e.Item1 == LogLevel.Warning)).IsEqualTo(1);
+        await Assert.That(logger.Entries.Any(e => e.Item1 > LogLevel.Warning)).IsFalse();
+        coordination.Received(1).ClearYield("t1", Arg.Any<string>());
+    }
+
+    private static CkImportIndexUpgradeGate WindowOffGate(IIndexUpgradeCoordination coordination,
+        ILogger<CkImportIndexUpgradeGate>? logger = null) =>
+        new(coordination, Options.Create(new IndexUpgradeOptions()),
+            logger ?? NullLogger<CkImportIndexUpgradeGate>.Instance);
 
     [Test]
     public async Task ImportGate_ConfigurationThatCannotBeRead_LetsTheImportRun()

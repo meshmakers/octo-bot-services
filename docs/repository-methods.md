@@ -1,6 +1,6 @@
 ---
-description: Dump, restore and archive export and import as asynchronous CK methods: host, handlers, shared job pieces, at-most-once, operation records, restore warnings.
-applies_to: src/BotServices/Methods/**, src/Jobs/Jobs/Operations/**, src/Jobs/Jobs/*Repository*.cs, src/Jobs/Jobs/ArchiveData/**
+description: "Dump, restore and archive export and import as asynchronous CK methods: host, handlers, shared job pieces, at-most-once, operation records, restore warnings."
+applies_to: ["src/BotServices/Methods/**", "src/Jobs/Jobs/Operations/**", "src/Jobs/Jobs/*Repository*.cs", "src/Jobs/Jobs/ArchiveData/**"]
 ---
 
 # Repository dump, restore and archive data as async CK methods
@@ -133,6 +133,14 @@ the operation ended imports nothing), and the job clears its cache streams whate
 - The asset repository side (the shared pre-check service and its consumer) follows in the same Feature; until it runs, the CK
   methods end with `CK_IMPORT_FAILED` `reason=pre-check-unavailable` and queue nothing.
 - Tests: `TenantRepositoryImportHandlerTests` (abuse cases 2, 5-8 of AB#10950), `ImportModelJobForOperationTests`.
+
+## Index upgrade state and start (System.Bot 3.11.0)
+
+`GetIndexUpgradeState-1` and `StartIndexUpgrade-1` (`TenantRepositoryIndexUpgradeHandlers.cs`) are the synchronous methods of the
+type: no operation record, no poll. They take an optional `targetTenantId`, checked by `IndexUpgradeTargetGuard`. **No other
+method takes a target tenant**: a new method that opens to a parent tenant declares
+`authorization.allowParentTenantAdministration` instead. Behaviour, permissions and the reason for the exception: "State and start
+for an operator" in `docs/index-upgrade.md`.
 
 ## Restore refusal of service-managed CK models
 

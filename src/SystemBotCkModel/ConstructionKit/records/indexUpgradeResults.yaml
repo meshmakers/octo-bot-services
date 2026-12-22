@@ -1,0 +1,70 @@
+$schema: https://schemas.meshmakers.cloud/construction-kit-elements.schema.json
+# 3.11.0: results of the paging index upgrade methods of TenantRepository.
+records:
+- recordId: IndexUpgradeStateResult
+  description: "State of the paging index upgrade of a tenant: its collections, the last run and the pending or running job."
+  attributes:
+    - id: ${this}/IndexUpgrade.IsUpgraded
+      name: IsUpgraded
+    - id: ${this}/IndexUpgrade.LegacyIndexCount
+      name: LegacyIndexCount
+    - id: ${this}/IndexUpgrade.Collections
+      name: Collections
+    - id: ${this}/IndexUpgrade.LastRun
+      name: LastRun
+      isOptional: true
+    - id: ${this}/IndexUpgrade.JobId
+      name: JobId
+      isOptional: true
+    - id: ${this}/IndexUpgrade.JobState
+      name: JobState
+      isOptional: true
+- recordId: IndexUpgradeCollection
+  description: "The paging indexes of one collection of the tenant."
+  attributes:
+    - id: ${this}/IndexUpgrade.CollectionName
+      name: CollectionName
+    - id: ${this}/IndexUpgrade.IsUpgraded
+      name: IsUpgraded
+    - id: ${this}/IndexUpgrade.LegacyIndexCount
+      name: LegacyIndexCount
+    - id: ${this}/IndexUpgrade.UpgradedIndexCount
+      name: UpgradedIndexCount
+    - id: ${this}/IndexUpgrade.LegacyCategory
+      name: LegacyCategory
+      isOptional: true
+    - id: ${this}/IndexUpgrade.ModelId
+      name: ModelId
+      isOptional: true
+- recordId: IndexUpgradeLastRun
+  description: "The last run of the paging index upgrade of a tenant."
+  attributes:
+    - id: ${this}/IndexUpgrade.Status
+      name: Status
+    - id: ${this}/IndexUpgrade.Trigger
+      name: Trigger
+      isOptional: true
+    - id: ${this}/IndexUpgrade.JobId
+      name: JobId
+      isOptional: true
+    - id: ${this}/IndexUpgrade.StartedAt
+      name: StartedAt
+    - id: ${this}/IndexUpgrade.EndedAt
+      name: EndedAt
+      isOptional: true
+    - id: ${this}/IndexUpgrade.DurationMs
+      name: DurationMs
+      isOptional: true
+    - id: ${this}/IndexUpgrade.Error
+      name: Error
+      isOptional: true
+    - id: ${this}/IndexUpgrade.Warning
+      name: Warning
+      isOptional: true
+- recordId: IndexUpgradeStartResult
+  description: "Result of the start of a paging index upgrade: the job of the tenant and whether the call created it."
+  attributes:
+    - id: ${this}/IndexUpgrade.JobId
+      name: JobId
+    - id: ${this}/IndexUpgrade.IsNew
+      name: IsNew

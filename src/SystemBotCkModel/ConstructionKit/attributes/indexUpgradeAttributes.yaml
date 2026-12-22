@@ -1,0 +1,59 @@
+$schema: https://schemas.meshmakers.cloud/construction-kit-elements.schema.json
+# 3.11.0: members of the results of TenantRepository.GetIndexUpgradeState-1 and StartIndexUpgrade-1.
+attributes:
+- id: IndexUpgrade.IsUpgraded
+  valueType: Boolean
+  description: "True when no legacy paging index is left (in the tenant, or in the collection)."
+- id: IndexUpgrade.LegacyIndexCount
+  valueType: Int
+  description: "Number of paging indexes still in the legacy shape {ckTypeId, attributes, rtState}, decided by the index keys."
+- id: IndexUpgrade.UpgradedIndexCount
+  valueType: Int
+  description: "Number of paging indexes in the upgraded shape {ckTypeId, attributes, _id, rtState}, decided by the index keys."
+- id: IndexUpgrade.CollectionName
+  valueType: String
+  description: "Name of the collection in the tenant database."
+- id: IndexUpgrade.LegacyCategory
+  valueType: String
+  description: "Why the collection still has legacy indexes: Managed (the job upgrades them), ModelNotAvailable (the model of the collection is not Available; no job can change them until it is), Orphaned (no type of the tenant uses the collection as its root; no job can change them) or Unknown (the CK metadata of the tenant could not be read). Empty when the collection is upgraded."
+- id: IndexUpgrade.ModelId
+  valueType: String
+  description: "Id of the model that is not Available (LegacyCategory ModelNotAvailable)."
+- id: IndexUpgrade.Status
+  valueType: String
+  description: "Status of the run: Running, Succeeded, NothingToDo, Deferred, Interrupted, Incomplete or Failed."
+- id: IndexUpgrade.Trigger
+  valueType: String
+  description: "What started the run: tenant-created, after-deploy, window or manual."
+- id: IndexUpgrade.StartedAt
+  valueType: DateTime
+  description: "Start of the run (UTC)."
+- id: IndexUpgrade.EndedAt
+  valueType: DateTime
+  description: "End of the run (UTC); empty while it runs."
+- id: IndexUpgrade.DurationMs
+  valueType: Int64
+  description: "Duration of the run in milliseconds; empty while it runs."
+- id: IndexUpgrade.Error
+  valueType: String
+  description: "Why the run was deferred or failed, or which indexes are left; at most 2000 characters."
+- id: IndexUpgrade.Warning
+  valueType: String
+  description: "The legacy indexes no run can change (models not Available, orphaned collections); at most 2000 characters."
+- id: IndexUpgrade.JobId
+  valueType: String
+  description: "Id of the Hangfire job."
+- id: IndexUpgrade.JobState
+  valueType: String
+  description: "Pending (waits for its start or its next try) or Running; empty when the tenant has no such job."
+- id: IndexUpgrade.IsNew
+  valueType: Boolean
+  description: "True when the call created the job; false when the tenant already had a pending or running job, which was kept."
+- id: IndexUpgrade.Collections
+  valueType: RecordArray
+  valueCkRecordId: ${this}/IndexUpgradeCollection
+  description: "The collections of the tenant that have paging indexes, ordered by name."
+- id: IndexUpgrade.LastRun
+  valueType: Record
+  valueCkRecordId: ${this}/IndexUpgradeLastRun
+  description: "The last upgrade run of the tenant; empty when there was none."
