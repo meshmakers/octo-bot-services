@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Meshmakers.Octo.Runtime.Contracts;
 using Meshmakers.Octo.Services.Contracts.DistributionEventHub.Methods;
 using Meshmakers.Octo.Services.Infrastructure.Services;
@@ -27,7 +28,8 @@ public sealed record IndexUpgradeTarget(string? TenantId, CkMethodFailure? Refus
 ///         The rule is that of the method runtime: a user token (<c>sub</c>) reaches the direct children of its own tenant, a
 ///         user of the system tenant every tenant (<see cref="ITenantHierarchyReader.IsChildTenantAsync" />, cached, fails
 ///         closed). A service token never reaches another tenant than that of the call, also not one of a client that may
-///         call every tenant. The declared role was judged on the same token before the handler runs.
+///         call every tenant, and neither does a delegated or impersonated user token
+///         (<see cref="IndexUpgradeTargetGuard.IsUserToken" />). The declared role was judged on the same token before the handler runs.
 ///     </para>
 /// </remarks>
 public interface IIndexUpgradeTargetGuard
@@ -80,9 +82,8 @@ public sealed class IndexUpgradeTargetGuard(
     private async Task<bool> IsAllowedAsync(CkMethodPrincipal? principal, string callTenant, string target)
     {
         // A user token of exactly the tenant of the call. The method runtime refuses every other user token already.
-        if (principal is not { IsServiceToken: false } || string.IsNullOrWhiteSpace(principal.SubjectId) ||
-            string.IsNullOrWhiteSpace(principal.TokenTenantId) ||
-            !string.Equals(Normalize(principal.TokenTenantId), callTenant, StringComparison.Ordinal))
+        if (!IsUserToken(principal) ||
+            !string.Equals(Normalize(principal.TokenTenantId!), callTenant, StringComparison.Ordinal))
         {
             return false;
         }
@@ -99,6 +100,18 @@ public sealed class IndexUpgradeTargetGuard(
             return false;
         }
     }
+
+    /// <summary>
+    ///     A token a person obtained: with a <c>sub</c> and a tenant, and neither client credentials nor delegated or
+    ///     impersonated (<see cref="CkMethodPrincipal.IsDelegated" />). A delegated token has the <c>sub</c> of the user, but
+    ///     a service account acts with it; it counts as that client, the same rule as for the RT import
+    ///     (<see cref="RtImportCaller" />). Otherwise a service account that is refused on its own would reach other tenants
+    ///     and build outside the window with the token of a user.
+    /// </summary>
+    internal static bool IsUserToken([NotNullWhen(true)] CkMethodPrincipal? principal) =>
+        principal is { IsServiceToken: false, IsDelegated: false } &&
+        !string.IsNullOrWhiteSpace(principal.SubjectId) &&
+        !string.IsNullOrWhiteSpace(principal.TokenTenantId);
 
     private static string Normalize(string tenantId) => tenantId.Trim().ToLowerInvariant();
 }

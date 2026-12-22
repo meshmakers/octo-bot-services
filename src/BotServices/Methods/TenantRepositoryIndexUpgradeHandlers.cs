@@ -153,15 +153,14 @@ public sealed class TenantRepositoryStartIndexUpgradeHandler(
     }
 
     /// <summary>
-    ///     A system administrator is a user (<c>sub</c>, not a client-credentials token) whose validated token was issued for
-    ///     the system tenant and carries <c>TenantManagement</c>. Decided from <c>CallerPrincipal</c> only:
+    ///     A system administrator is a user (<see cref="IndexUpgradeTargetGuard.IsUserToken" />: no client-credentials and
+    ///     no delegated or impersonated token) whose validated token was issued for the system tenant and carries
+    ///     <c>TenantManagement</c>. Decided from <c>CallerPrincipal</c> only:
     ///     <c>CkMethodContext.Caller</c> is informational, and <see cref="CkMethodPrincipal.TenantId" /> is the tenant of
     ///     the call, not the one of the caller.
     /// </summary>
     internal static bool IsSystemAdministrator(CkMethodPrincipal? principal, string systemTenantId) =>
-        principal is { IsServiceToken: false } &&
-        !string.IsNullOrWhiteSpace(principal.SubjectId) &&
-        !string.IsNullOrWhiteSpace(principal.TokenTenantId) &&
+        IndexUpgradeTargetGuard.IsUserToken(principal) &&
         string.Equals(principal.TokenTenantId, systemTenantId, StringComparison.OrdinalIgnoreCase) &&
         principal.Roles.Contains(TenantManagementRole, StringComparer.OrdinalIgnoreCase);
 }

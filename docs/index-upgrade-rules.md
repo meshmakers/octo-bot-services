@@ -40,7 +40,8 @@ configuration per environment and prod rollout: `docs/index-upgrade.md`. Rules:
   (90 s lock wait in the engine, which holds the lock per collection, then `TenantSetupRetryTracker`); documented remaining risk.
   With the window not enabled the gate still works, because a system administrator can start a job: without an active job
   imports run at once and side by side, and a job started meanwhile waits for them.
-- **Start by an administrator**: only a system administrator (a user token of the system tenant) builds without a window. The
+- **Start by an administrator**: only a system administrator (a user token of the system tenant, never a service, delegated or
+  impersonated token: `IndexUpgradeTargetGuard.IsUserToken`) builds without a window. The
   permission is a job parameter of one job (`OctoIndexUpgradeStartRequested`), never the trigger name; it survives a deferral and
   a restart and is cleared when the job ends, except `Failed` (a requeue by hand keeps it). With the window off only
   `MaxConcurrent` 0 stops such a job. The state reader never resolves the tenant (that writes into it). Tests:

@@ -8,7 +8,9 @@ using Meshmakers.Octo.ConstructionKit.Contracts.DataTransferObjects;
 using Meshmakers.Octo.ConstructionKit.Contracts.ModelCatalogs;
 using Meshmakers.Octo.ConstructionKit.Models.System.Bot.Generated.System.Bot.v3;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb;
+using Meshmakers.Octo.Runtime.Contracts.MongoDb.Repositories;
 using Meshmakers.Octo.Services.Contracts.DistributionEventHub.Methods;
+using Meshmakers.Octo.Services.Infrastructure.Configuration;
 using Meshmakers.Octo.Services.Infrastructure.Services;
 using Meshmakers.Octo.Services.Methods;
 using Meshmakers.Octo.Services.Methods.Authorization;
@@ -136,6 +138,98 @@ public class TenantRepositoryIndexUpgradeHandlerTests
         await Assert.That(_stateReader.ReceivedCalls()).IsEmpty();
         await Assert.That(_scheduler.ReceivedCalls()).IsEmpty();
         await Assert.That(_hierarchy.ReceivedCalls()).IsEmpty();
+    }
+
+    [Test]
+    [Arguments(SystemTenant)]
+    [Arguments(Parent)]
+    public async Task DelegatedToken_NeverReachesAnotherTenant_WithTheAnswerOfAServiceToken(string home)
+    {
+        var delegated = User(home) with { IsDelegated = true };
+        var service = new CkMethodPrincipal(null, [Role], ["octo_api"], "client-1", home)
+            { IsFromAccessToken = true, TokenTenantId = home, TokenClientId = "client-1" };
+
+        var start = (await StartAsync(delegated, home, Child)).Failure!;
+        var state = (await ReadStateAsync(delegated, home, Child)).Failure!;
+
+        await Assert.That(Text(start)).IsEqualTo(Text((await StartAsync(service, home, Child)).Failure!));
+        await Assert.That(Text(state)).IsEqualTo(Text((await ReadStateAsync(service, home, Child)).Failure!));
+        await Assert.That(start.Code).IsEqualTo(CkMethodErrorCodes.MethodForbidden);
+        await Assert.That(state.Code).IsEqualTo(CkMethodErrorCodes.MethodForbidden);
+        await Assert.That(_stateReader.ReceivedCalls()).IsEmpty();
+        await Assert.That(_scheduler.ReceivedCalls()).IsEmpty();
+        await Assert.That(_hierarchy.ReceivedCalls()).IsEmpty();
+
+        static string Text(CkMethodFailure failure) =>
+            failure.Code + "|" + string.Join(",", failure.Parameters.OrderBy(p => p.Key));
+    }
+
+    [Test]
+    [Arguments(SystemTenant)]
+    [Arguments(Child)]
+    public async Task DelegatedToken_InItsOwnTenant_IsAnOrdinaryAdministrator(string home)
+    {
+        // Allowed as for every tenant administrator, but never with the rank that builds outside the window.
+        var delegated = User(home) with { IsDelegated = true };
+
+        await Assert.That((await StartAsync(delegated, home, null)).IsSuccess).IsTrue();
+        await Assert.That((await ReadStateAsync(delegated, home, home)).IsSuccess).IsTrue();
+
+        _scheduler.Received(1).Start(home, false);
+        _scheduler.DidNotReceive().Start(Arg.Any<string>(), true);
+    }
+
+    [Test]
+    [Arguments(null, null, true)]
+    [Arguments("act", "pipeline-service", false)]
+    [Arguments("amr", "delegation", false)]
+    [Arguments("amr", "impersonation", false)]
+    public async Task SystemTenantToken_AsTheMethodHostReadsIt_IsASystemAdministratorOnlyWhenNotDelegated(
+        string? claim, string? value, bool systemAdministrator)
+    {
+        var caller = await AuthorizeAsync("StartIndexUpgrade-1", SystemTenant, SystemTenant, Role, claim, value);
+        await Assert.That(caller.Allowed).IsTrue();
+
+        await StartAsync(caller.Principal, SystemTenant, null);
+        var foreign = await StartAsync(caller.Principal, SystemTenant, Grandchild);
+
+        _scheduler.Received(1).Start(SystemTenant, systemAdministrator);
+        await Assert.That(foreign.IsSuccess).IsEqualTo(systemAdministrator);
+    }
+
+    [Test]
+    public async Task RealHierarchyReader_MovedTenant_IsReachedUntilTheCacheExpires_AndARegistryErrorRefuses()
+    {
+        var isChild = true;
+        var parent = Substitute.For<ITenantContext>();
+        parent.GetAdminSessionAsync().Returns(_ => Substitute.For<IOctoAdminSession>());
+        parent.IsChildTenantExistingAsync(Arg.Any<IOctoAdminSession>(), Child).Returns(_ => isChild);
+        _systemContext.TryFindTenantContextAsync(Parent).Returns(parent);
+        var cached = Reader(TimeSpan.FromHours(1));
+        var expiring = Reader(TimeSpan.FromMilliseconds(1));
+
+        await Assert.That(await AllowedAsync(cached)).IsTrue();
+        await Assert.That(await AllowedAsync(expiring)).IsTrue();
+
+        isChild = false; // moved to another parent
+        await Task.Delay(50);
+        await Assert.That(await AllowedAsync(cached)).IsTrue(); // the documented delay
+        await Assert.That(await AllowedAsync(expiring)).IsFalse();
+
+        isChild = true;
+        await Assert.That(await AllowedAsync(Reader(TimeSpan.Zero))).IsTrue();
+        parent.IsChildTenantExistingAsync(Arg.Any<IOctoAdminSession>(), Child)
+            .Returns<bool>(_ => throw new InvalidOperationException("registry not readable"));
+        await Assert.That(await AllowedAsync(Reader(TimeSpan.Zero))).IsFalse();
+
+        TenantHierarchyReader Reader(TimeSpan cacheDuration) => new(_systemContext,
+            Options.Create(new TenantAuthorizationOptions { TenantHierarchyCacheDuration = cacheDuration }),
+            NullLogger<TenantHierarchyReader>.Instance);
+
+        async Task<bool> AllowedAsync(ITenantHierarchyReader reader) =>
+            (await new IndexUpgradeTargetGuard(reader, _guardLog).ResolveAsync(
+                Request(SystemBotCkIds.TenantRepositoryStartIndexUpgradeMethodId, null, Parent), User(Parent), Child,
+                true)).TenantId == Child;
     }
 
     [Test]
@@ -383,7 +477,7 @@ public class TenantRepositoryIndexUpgradeHandlerTests
 
     /// <summary>The caller token validator and the role evaluator of the method host, on the embedded declaration.</summary>
     private static async Task<(bool Allowed, CkMethodPrincipal? Principal, CkMethodFailure? Failure)> AuthorizeAsync(
-        string method, string tokenTenant, string callTenant, string role)
+        string method, string tokenTenant, string callTenant, string role, string? claim = null, string? value = null)
     {
         var declaration = await MethodAsync(method);
         var qualified = method == "StartIndexUpgrade-1"
@@ -408,7 +502,7 @@ public class TenantRepositoryIndexUpgradeHandlerTests
         await using var provider = services.BuildServiceProvider();
 
         var result = await provider.GetRequiredService<ICkMethodCallerTokenValidator>()
-            .ValidateForRequestAsync(Token(tokenTenant, role), callTenant, qualified, "System.Bot/TenantRepository");
+            .ValidateForRequestAsync(Token(tokenTenant, role, claim, value), callTenant, qualified, "System.Bot/TenantRepository");
         if (!result.IsValid)
         {
             return (false, null, result.Failure);
@@ -434,14 +528,24 @@ public class TenantRepositoryIndexUpgradeHandlerTests
         return hierarchy;
     }
 
-    /// <summary>An unsigned JWT of a user.</summary>
-    private static string Token(string tenantId, string role)
+    /// <summary>An unsigned JWT of a user, with one more claim when <paramref name="claim" /> is set.</summary>
+    private static string Token(string tenantId, string role, string? claim, string? value)
     {
+        var payload = new Dictionary<string, string>
+        {
+            ["sub"] = "user-1", ["client_id"] = "studio", ["tenant_id"] = tenantId, ["role"] = role,
+            ["scope"] = "octo_api"
+        };
+        if (claim != null)
+        {
+            payload[claim] = value!;
+        }
+
         static string Encode(object value) => Convert.ToBase64String(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(value)))
             .TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
         return Encode(new { alg = "none", typ = "JWT" }) + "." +
-               Encode(new { sub = "user-1", client_id = "studio", tenant_id = tenantId, role, scope = "octo_api" }) + ".";
+               Encode(payload) + ".";
     }
 }
 

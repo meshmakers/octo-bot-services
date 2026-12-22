@@ -5,7 +5,8 @@
 - AB#9301 New (System.Bot 3.11.0): `TenantRepository.GetIndexUpgradeState-1` reads the paging index upgrade of a tenant and
   `StartIndexUpgrade-1` starts it for one tenant; a system administrator also builds while the window is closed. The optional
   `targetTenantId` reaches direct children (every tenant for a system administrator); one shared check refuses every other
-  target with the identical answer and logs calls across tenants. CK imports also go first while the window is off. The
+  target with the identical answer and logs calls across tenants. Service tokens and delegated or impersonated tokens stay
+  in their own tenant and never count as a system administrator. CK imports also go first while the window is off. The
   minimum engine of System.Bot does not change. Docs: `docs/index-upgrade.md`. Tests:
   `TenantRepositoryIndexUpgradeHandlerTests`, `IndexUpgradeIntegrationTests.WindowOff_*`.
 

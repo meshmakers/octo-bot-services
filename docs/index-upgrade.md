@@ -105,7 +105,8 @@ while the service starts, and tenant context loads and requests never run the bu
 
 `IIndexUpgradeScheduler.Start(tenantId, callerIsSystemAdministrator)` enqueues the job of one tenant and returns its id and
 whether it is new. A tenant with a pending or running job keeps that job. The caller of `Start` decides from the validated
-token whether the caller is a system administrator.
+token whether the caller is a system administrator: a user of the system tenant with `TenantManagement`, never a service
+token and never a delegated or impersonated token.
 
 | Configuration | System administrator | Any other administrator |
 | --- | --- | --- |
@@ -144,6 +145,10 @@ tenant, and names another tenant as `targetTenantId`:
 | user | the own tenant and its direct children, no deeper level |
 | user of the system tenant (system administrator) | every tenant |
 | client credentials (service token) | the tenant of the call only |
+| delegated or impersonated token (`act`, or `amr` `delegation` / `impersonation`) | the tenant of the call only; also in the system tenant never the rank of a system administrator |
+
+A delegated token carries the `sub` of a user, but a service account acts with it, for example a pipeline on behalf of the
+user. It counts as that client, as in the RT import. In its own tenant it is an ordinary tenant administrator.
 
 Every other target gets the same `METHOD_FORBIDDEN` with the reason `not-authorized`, whether it is a sibling, a grandchild, the
 parent or a tenant that does not exist. A tenant hierarchy that cannot be read refuses too. The check
