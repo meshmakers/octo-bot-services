@@ -87,8 +87,11 @@ public class TenantRepositoryIndexUpgradeHandlerTests
     }
 
     [Test]
-    public async Task RefusedTargets_GetTheIdenticalAnswer_ThatOfAMissingRole()
+    [Arguments("StartIndexUpgrade-1")]
+    [Arguments("GetIndexUpgradeState-1")]
+    public async Task RefusedTargets_GetTheIdenticalAnswer_ThatOfAMissingRole(string method)
     {
+        var start = method == "StartIndexUpgrade-1";
         var answers = new HashSet<string>();
         foreach (var (home, target) in new[]
                  {
@@ -96,13 +99,16 @@ public class TenantRepositoryIndexUpgradeHandlerTests
                      (SystemTenant, "unknown")
                  })
         {
-            var failure = (await StartAsync(User(home), home, target)).Failure!;
+            var failure = start
+                ? (await StartAsync(User(home), home, target)).Failure!
+                : (await ReadStateAsync(User(home), home, target)).Failure!;
             answers.Add(failure.Code + "|" + string.Join(",", failure.Parameters.OrderBy(p => p.Key)));
         }
 
         await Assert.That(answers.Count).IsEqualTo(1);
-        var missingRole = CkMethodAuthorizationErrors.Forbidden(
-            SystemBotCkIds.TenantRepositoryStartIndexUpgradeMethodId);
+        var missingRole = CkMethodAuthorizationErrors.Forbidden(start
+            ? SystemBotCkIds.TenantRepositoryStartIndexUpgradeMethodId
+            : SystemBotCkIds.TenantRepositoryGetIndexUpgradeStateMethodId);
         await Assert.That(answers.Single())
             .IsEqualTo(missingRole.Code + "|" + string.Join(",", missingRole.Parameters.OrderBy(p => p.Key)));
     }

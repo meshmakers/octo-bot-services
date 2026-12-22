@@ -149,6 +149,7 @@ tenant, and names another tenant as `targetTenantId`:
 
 A delegated token carries the `sub` of a user, but a service account acts with it, for example a pipeline on behalf of the
 user. It counts as that client, as in the RT import. In its own tenant it is an ordinary tenant administrator.
+The check judges the token that is presented.
 
 Every other target gets the same `METHOD_FORBIDDEN` with the reason `not-authorized`, whether it is a sibling, a grandchild, the
 parent or a tenant that does not exist. A tenant hierarchy that cannot be read refuses too. The check
@@ -399,12 +400,24 @@ What follows for production:
 2. **Start one tenant**: `octo-cli -c StartIndexUpgrade -tid <tenant>`. As a system administrator this builds at once, also while the
    window is closed. **On a production cluster it needs the same go for that cluster as opening the window** (next section,
    step 3): the command does not replace it, and every tenant of the cluster gets slower while a large collection is rebuilt.
+   **No manual start on a shared staging or production cluster before the chart can stop it** ("Emergency stop of a manually
+   started job" below).
 3. **Follow it** with the state command: `Pending` or `Running`, then the last run with its status.
 
 **After a restore**: a restored tenant has the indexes of its backup, so an old backup brings legacy indexes back. The attach
 enqueues a job only with `Immediate` or while a window is open. Read the state of the tenant and look at the collections: the
 last run shown can be older than the restore. If collections are not upgraded and no job is pending or running, the next
-window picks the tenant up; while the window is not enabled there is none, so a system administrator starts the tenant.
+window picks the tenant up; while the window is not enabled there is none, so a system administrator starts the tenant (on a
+shared staging or production cluster only once the emergency stop below is deployed).
+
+### Emergency stop of a manually started job
+
+Switching the window off stops the jobs of the schedule, not a job that a system administrator started. Only `MaxConcurrent` 0
+(`OCTO_INDEXUPGRADE__MAXCONCURRENT=0`) stops that one. On a cluster this needs the chart value
+`services.bot.indexUpgrade.maxConcurrent`, which comes with a separate change of octo-helm-core: the octo-mesh chart without
+it renders only `schedule` and `window.*` and refuses every other key. **Until a chart version with that value is deployed on
+the cluster, there is no emergency stop through the chart for a manually started job**, therefore no manual start on
+a shared staging or production cluster before.
 
 ## Production rollout procedure
 
@@ -440,9 +453,11 @@ window picks the tenant up; while the window is not enabled there is none, so a 
    removed at the start, pending jobs end without a build. Deleting pending jobs in the dashboard alone does not stop the
    upgrade: the next sweep enqueues them again. A rebuild in progress finishes its current collection; the rollout stops it
    before the next one. **A job that a system administrator started goes on while the window is off**: only
-   `OCTO_INDEXUPGRADE__MAXCONCURRENT=0` stops it too.
+   `OCTO_INDEXUPGRADE__MAXCONCURRENT=0` stops it too, on a cluster only with a chart that has
+   `services.bot.indexUpgrade.maxConcurrent` ("Emergency stop of a manually started job" above).
 7. **Stop at once** (other tenants are hit harder than expected): switch off as in step 6, with
-   `OCTO_INDEXUPGRADE__MAXCONCURRENT=0` when a system administrator may have started a tenant. Plan for the
+   `OCTO_INDEXUPGRADE__MAXCONCURRENT=0` when a system administrator may have started a tenant (same chart
+   condition as in step 6). Plan for the
    index builds of the collection in progress to finish first (up to about 14 minutes for a collection like the largest
    staging one). The graceful restart of bot-services records the run `Interrupted` ("Restart during a job" above); the
    requeued job ends `Deferred` without a build, and a later window completes the tenant without dropping an index before
