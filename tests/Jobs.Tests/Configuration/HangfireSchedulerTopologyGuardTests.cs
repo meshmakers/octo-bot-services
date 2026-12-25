@@ -1,4 +1,3 @@
-using MassTransit;
 using Meshmakers.Octo.Common.DistributionEventHub.Configuration.DependencyInjection;
 using Meshmakers.Octo.Common.DistributionEventHub.Configuration.Options;
 using Microsoft.Extensions.DependencyInjection;
@@ -48,7 +47,7 @@ public class HangfireSchedulerTopologyGuardTests
         });
 
         await using var provider = services.BuildServiceProvider();
-        var queueName = provider.GetRequiredService<IOptions<HangfireEndpointOptions>>().Value.QueueName;
+        var queueName = provider.GetRequiredService<IOptions<HangfireSchedulerEndpointOptions>>().Value.QueueName;
 
         await Assert.That(queueName).IsEqualTo("dev-hangfire");
     }
