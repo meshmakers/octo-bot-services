@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+
+- AB#11755 Refactor: the bot runs on the hub package `Meshmakers.Octo.Common.DistributionEventHub` without MassTransit
+  (Wolverine for events, RabbitMQ.Client for the bot commands `import-ck`, `import-rt`, `export-rt-*`,
+  `remove-recurring-jobs-by-schedule-group`, Hangfire scheduler on the command host with the MassTransit job type names, so
+  existing recurring jobs keep firing and a rollback can run new ones). Wire format and queue names are unchanged. Only a
+  test changed in this repository: the topology guard `HangfireSchedulerTopologyGuardTests` reads
+  `HangfireSchedulerEndpointOptions`.
+
 - AB#9301 New (System.Bot 3.11.0): `TenantRepository.GetIndexUpgradeState-1` reads the paging index upgrade of a tenant and
   `StartIndexUpgrade-1` starts it for one tenant; a system administrator also builds while the window is closed. The optional
   `targetTenantId` reaches direct children (every tenant for a system administrator); one shared check refuses every other
