@@ -27,11 +27,13 @@ RUN dotnet publish "BotServices.csproj" -c Release -p:OctoNugetPrivateServer=${O
 
 FROM base AS final
 
-# Install necessary packages mongosh, mongorestore, mongodump
+# Install necessary packages mongosh, mongorestore, mongodump.
+# MongoDB publishes no mongosh package for Ubuntu 26.04 (resolute) yet; the noble suite is
+# glibc-only (libc6 >= 2.17) and installs unchanged on the resolute base image.
 RUN apt-get update && \
     apt-get install -y wget curl unzip ca-certificates gnupg && \
     wget -qO- https://www.mongodb.org/static/pgp/server-8.0.asc | tee /etc/apt/trusted.gpg.d/server-8.0.asc && \
-    echo "deb [ arch=amd64,arm64 ] https://repo.mongodb.org/apt/ubuntu resolute/mongodb-org/8.0 multiverse" | tee /etc/apt/sources.list.d/mongodb-org-8.0.list && \
+    echo "deb [ arch=amd64,arm64 ] https://repo.mongodb.org/apt/ubuntu noble/mongodb-org/8.0 multiverse" | tee /etc/apt/sources.list.d/mongodb-org-8.0.list && \
     apt-get update && \
     apt-get install -y wget curl unzip mongodb-mongosh mongodb-database-tools
 
