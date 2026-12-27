@@ -13,6 +13,6 @@ The file is byte-identical to what the compiler writes. Do not edit it by hand.
 When System.Identity changes the access of a user attribute, refresh the snapshot:
 
 1. Build octo-identity-services in DebugL (the build compiles the model).
-2. Copy `src/Persistence.IdentityCkModel/bin/DebugL/net10.0/octo-ck-libraries/Persistence.IdentityCkModel/out/ck-system.identity-2.yaml`
+2. Copy `src/Persistence.IdentityCkModel/bin/DebugL/net11.0/octo-ck-libraries/Persistence.IdentityCkModel/out/ck-system.identity-2.yaml`
    to `ck-system.identity-<version>.yaml` here.
 3. Update `SystemIdentitySnapshotCkModel.ModelFullName` and the snapshot path if the file name changed.

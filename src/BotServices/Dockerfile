@@ -1,11 +1,11 @@
-FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble AS base
+FROM mcr.microsoft.com/dotnet/aspnet:11.0-resolute AS base
 WORKDIR /app
 EXPOSE 80
 EXPOSE 443
 
 # Build on the native build platform (IL is portable) so multi-arch builds don't
 # emulate the SDK; the runtime arch is selected by the `base`/`final` stages.
-FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0-noble AS build
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0-resolute AS build
 
 ARG OCTO_PRIVATE_NUGET_SERVICE
 ARG OCTO_PRIVATE_NUGET_CERTIFICATE
@@ -27,7 +27,9 @@ RUN dotnet publish "BotServices.csproj" -c Release -p:OctoNugetPrivateServer=${O
 
 FROM base AS final
 
-# Install necessary packages mongosh, mongorestore, mongodump
+# Install necessary packages mongosh, mongorestore, mongodump.
+# MongoDB publishes no mongosh package for Ubuntu 26.04 (resolute) yet; the noble suite is
+# glibc-only (libc6 >= 2.17) and installs unchanged on the resolute base image.
 RUN apt-get update && \
     apt-get install -y wget curl unzip ca-certificates gnupg && \
     wget -qO- https://www.mongodb.org/static/pgp/server-8.0.asc | tee /etc/apt/trusted.gpg.d/server-8.0.asc && \
