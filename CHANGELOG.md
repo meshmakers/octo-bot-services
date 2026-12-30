@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- AB#11695 Docs: `docs/index-upgrade.md` names the chart value of the emergency stop of the index upgrade
+  (`services.bot.indexUpgrade.maxConcurrent: 0`, octo-mesh chart 3.5.119 or later) with the steps to set and check it, and
+  says what a running job does: `Interrupted` only when its collection ends within about 15 s, otherwise `Running` for
+  about 5 minutes and then `Deferred`.
 
 - AB#11755 Refactor: the bot runs on the hub package `Meshmakers.Octo.Common.DistributionEventHub` without MassTransit
   (Wolverine for events, RabbitMQ.Client for the bot commands `import-ck`, `import-rt`, `export-rt-*`,

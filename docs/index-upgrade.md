@@ -235,10 +235,12 @@ rebuild of a large collection can still take longer than the 90 s a CK import wa
 ### Restart during a job
 
 The job takes Hangfire's own `IJobCancellationToken` (not `IBotCancellationToken`, whose token the other bot jobs never get):
-on a graceful shutdown the engine stops before the next collection, the run is recorded `Interrupted`, and Hangfire requeues
-the job. A killed pod leaves it `Processing` until Hangfire.Mongo's sliding invisibility timeout (5 min) requeues it; its
-leases expire with the lock lifetime. The next run completes the collections left: a re-run skips upgraded collections and
-completes interrupted ones, and the engine never drops an index before its replacement exists.
+on a graceful shutdown the engine stops before the next collection. When the collection in progress ends within the shutdown
+timeout of bot-services (about 15 s, Hangfire's default), the run is recorded `Interrupted` and Hangfire requeues the job.
+Otherwise bot-services stops without waiting for the job, which is then left as after a killed pod: it stays `Processing`
+until Hangfire.Mongo's sliding invisibility timeout (5 min) requeues it; its leases expire with the lock lifetime. The next run completes the
+collections left: a re-run skips upgraded collections and completes interrupted ones, and the engine never drops an index before
+its replacement exists.
 
 **Rolling update from a version without the upgrade:** an older replica that shares the job storage cannot load the job
 types of the upgrade. If it runs the delayed after-deploy sweep, Hangfire moves the sweep to `Failed` (no data is touched);
@@ -400,24 +402,33 @@ What follows for production:
 2. **Start one tenant**: `octo-cli -c StartIndexUpgrade -tid <tenant>`. As a system administrator this builds at once, also while the
    window is closed. **On a production cluster it needs the same go for that cluster as opening the window** (next section,
    step 3): the command does not replace it, and every tenant of the cluster gets slower while a large collection is rebuilt.
-   **No manual start on a shared staging or production cluster before the chart can stop it** ("Emergency stop of a manually
-   started job" below).
+   **No manual start on a shared staging or production cluster before octo-mesh chart 3.5.119 or later is deployed there**
+   ("Emergency stop of a manually started job" below).
 3. **Follow it** with the state command: `Pending` or `Running`, then the last run with its status.
 
 **After a restore**: a restored tenant has the indexes of its backup, so an old backup brings legacy indexes back. The attach
 enqueues a job only with `Immediate` or while a window is open. Read the state of the tenant and look at the collections: the
 last run shown can be older than the restore. If collections are not upgraded and no job is pending or running, the next
 window picks the tenant up; while the window is not enabled there is none, so a system administrator starts the tenant (on a
-shared staging or production cluster only once the emergency stop below is deployed).
+shared staging or production cluster only once a chart with the emergency stop below is deployed).
 
 ### Emergency stop of a manually started job
 
 Switching the window off stops the jobs of the schedule, not a job that a system administrator started. Only `MaxConcurrent` 0
 (`OCTO_INDEXUPGRADE__MAXCONCURRENT=0`) stops that one. On a cluster this needs the chart value
-`services.bot.indexUpgrade.maxConcurrent`, which comes with a separate change of octo-helm-core: the octo-mesh chart without
-it renders only `schedule` and `window.*` and refuses every other key. **Until a chart version with that value is deployed on
-the cluster, there is no emergency stop through the chart for a manually started job**, therefore no manual start on
-a shared staging or production cluster before.
+`services.bot.indexUpgrade.maxConcurrent`, which the octo-mesh chart has **from version 3.5.119**; an older chart cannot set
+it. **Until chart 3.5.119 or later is deployed on the cluster, there is no emergency stop through the chart for a manually
+started job**, therefore no manual start on a shared staging or production cluster before.
+
+To stop a cluster:
+
+1. Set `services.bot.indexUpgrade.maxConcurrent: 0` in the values file of the cluster. `0` must be a number, not quoted (no
+   `--set-string`). The chart refuses a quoted value and the key at a wrong level (for example `services.bot.maxConcurrent`).
+2. Roll bot-services out. The service reads the value only at its start, so a changed values file alone stops nothing.
+3. Check that the bot Deployment has `OCTO_INDEXUPGRADE__MAXCONCURRENT` = `0` and that its pod has restarted. Without the
+   variable the stop is not set.
+
+What a running job does then is in step 7 of the rollout procedure below.
 
 ## Production rollout procedure
 
@@ -451,17 +462,20 @@ a shared staging or production cluster before.
 6. **Switch off**: first stop new builds - `OCTO_INDEXUPGRADE__WINDOW__ENABLED=false` (or `OCTO_INDEXUPGRADE__MAXCONCURRENT=0`,
    which also stops an Immediate schedule) - and roll the bot service out: the recurring job `index-upgrade-window` is
    removed at the start, pending jobs end without a build. Deleting pending jobs in the dashboard alone does not stop the
-   upgrade: the next sweep enqueues them again. A rebuild in progress finishes its current collection; the rollout stops it
-   before the next one. **A job that a system administrator started goes on while the window is off**: only
-   `OCTO_INDEXUPGRADE__MAXCONCURRENT=0` stops it too, on a cluster only with a chart that has
-   `services.bot.indexUpgrade.maxConcurrent` ("Emergency stop of a manually started job" above).
+   upgrade: the next sweep enqueues them again. The rollout stops a rebuild in progress between two
+   collections (step 7). **A job that a system administrator started goes on while the window is off**: only
+   `OCTO_INDEXUPGRADE__MAXCONCURRENT=0` stops it too, on a cluster with `services.bot.indexUpgrade.maxConcurrent: 0`
+   (octo-mesh chart 3.5.119 or later, "Emergency stop of a manually started job" above).
 7. **Stop at once** (other tenants are hit harder than expected): switch off as in step 6, with
    `OCTO_INDEXUPGRADE__MAXCONCURRENT=0` when a system administrator may have started a tenant (same chart
-   condition as in step 6). Plan for the
-   index builds of the collection in progress to finish first (up to about 14 minutes for a collection like the largest
-   staging one). The graceful restart of bot-services records the run `Interrupted` ("Restart during a job" above); the
-   requeued job ends `Deferred` without a build, and a later window completes the tenant without dropping an index before
-   its replacement exists. When the cluster is quiet again, set `MaxConcurrent` back and switch the window on (step 4) at a
+   condition as in step 6). The job sees the shutdown only between two collections. When the collection in progress ends
+   within the shutdown timeout of bot-services (about 15 s, Hangfire's default), the run is recorded as `Interrupted` and the
+   requeued job ends `Deferred` without a build. Otherwise bot-services stops without waiting for it (log "stopped
+   non-gracefully"): the run still shows `Running` for about 5 minutes, until Hangfire requeues the job, and then ends
+   `Deferred` without a build. `Running` shortly after the rollout is therefore no sign that the stop failed. A longer grace
+   period of the pod does not change this. An index build already sent to MongoDB may go on there (up to about 14 minutes
+   for a collection like the largest staging one). A later window completes the tenant without dropping an index before its
+   replacement exists. When the cluster is quiet again, set `MaxConcurrent` back and switch the window on (step 4) at a
    quieter
    `Window:Cron`.
 

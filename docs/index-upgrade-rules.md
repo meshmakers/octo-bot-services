@@ -45,7 +45,7 @@ configuration per environment and prod rollout: `docs/index-upgrade.md`. Rules:
   permission is a job parameter of one job (`OctoIndexUpgradeStartRequested`), never the trigger name; it survives a deferral and
   a restart and is cleared when the job ends, except `Failed` (a requeue by hand keeps it). With the window off only
   `MaxConcurrent` 0 stops such a job; on a cluster that needs the chart value `services.bot.indexUpgrade.maxConcurrent`
-  (separate octo-helm-core change), so no manual start on a shared staging or production cluster before it is deployed. The
+  (octo-mesh chart 3.5.119 or later), so no manual start on a shared staging or production cluster before it is deployed. The
   state reader never resolves the tenant (that writes into it). Tests:
   `TenantRepositoryIndexUpgradeHandlerTests`,
   `IndexUpgradeIntegrationTests.WindowOff_*`.
